@@ -1,0 +1,30 @@
+# Local configuration and secrets
+.env
+.env.*
+!.env.example
+
+# Development data, caches and build output
+.dev/
+**/bin/
+**/obj/
+**/TestResults/
+artifacts/
+
+# IDE
+.vs/
+.idea/
+.vscode/
+*.user
+*.suo
+
+# OS files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Test reports
+playwright-report/
+test-results/
+
+# Local logs
+*.log

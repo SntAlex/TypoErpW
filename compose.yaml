@@ -1,0 +1,122 @@
+name: typoerp-dev
+
+x-dotnet: &dotnet
+  image: mcr.microsoft.com/dotnet/sdk:10.0
+  user: "${DEV_UID:-1000}:${DEV_GID:-1000}"
+  working_dir: /workspace
+  init: true
+  mem_limit: 4g
+  volumes:
+    - .:/workspace
+  environment: &dotnet-env
+    DOTNET_CLI_HOME: /workspace/.dev/dotnet
+    NUGET_PACKAGES: /workspace/.dev/nuget
+    DOTNET_NOLOGO: "true"
+    DOTNET_CLI_TELEMETRY_OPTOUT: "true"
+    TypoErpBuildContext: tools
+  logging: &logging
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+
+services:
+  db:
+    image: postgres:18
+    mem_limit: 1g
+    environment:
+      POSTGRES_DB: typoerp_dev
+      POSTGRES_USER: typoerp
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set .env}
+    volumes:
+      - pg-dev:/var/lib/postgresql
+    ports:
+      - "127.0.0.1:55432:5432"
+    healthcheck: &pg-health
+      test:
+        - CMD-SHELL
+        - pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    networks: [dev]
+    logging: *logging
+
+  web:
+    <<: *dotnet
+    mem_limit: 3g
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      <<: *dotnet-env
+      TypoErpBuildContext: web
+      ASPNETCORE_ENVIRONMENT: Development
+      ConnectionStrings__App: "Host=db;Database=typoerp_dev;Username=typoerp;Password=${POSTGRES_PASSWORD:?Set .env}"
+      Storage__Provider: Fake
+      Storage__Root: /storage
+      Storage__CatalogDirectory: catalog
+      Storage__ControlDirectory: .typoerp
+      DOTNET_WATCH_SUPPRESS_LAUNCH_BROWSER: "true"
+    volumes:
+      - .:/workspace
+      - type: bind
+        source: ./.dev/storage
+        target: /storage
+        bind:
+          create_host_path: false
+    ports:
+      - "127.0.0.1:8080:8080"
+    command:
+      - dotnet
+      - watch
+      - --project
+      - src/TypoErp.Web/TypoErp.Web.csproj
+      - run
+      - --no-launch-profile
+      - --urls
+      - http://0.0.0.0:8080
+    networks: [dev]
+
+  db-test:
+    image: postgres:18
+    profiles: [checks]
+    mem_limit: 1g
+    environment:
+      POSTGRES_DB: typoerp_test
+      POSTGRES_USER: typoerp_test
+      POSTGRES_PASSWORD: ${POSTGRES_TEST_PASSWORD:?Set .env}
+    tmpfs:
+      - /var/lib/postgresql:rw,size=512m
+    healthcheck: *pg-health
+    networks: [test]
+    logging: *logging
+
+  check:
+    <<: *dotnet
+    profiles: [checks]
+    depends_on:
+      db-test:
+        condition: service_healthy
+    environment:
+      <<: *dotnet-env
+      TypoErpBuildContext: check
+      DOTNET_ENVIRONMENT: Testing
+      ASPNETCORE_ENVIRONMENT: Testing
+      ConnectionStrings__TestDatabase: "Host=db-test;Database=typoerp_test;Username=typoerp_test;Password=${POSTGRES_TEST_PASSWORD:?Set .env}"
+      Storage__Provider: Fake
+    entrypoint: ["bash", "-ec"]
+    command:
+      - |
+        dotnet restore TypoErp.slnx --locked-mode
+        dotnet build TypoErp.slnx -c Release --no-restore
+        dotnet format TypoErp.slnx --verify-no-changes --no-restore
+        dotnet test TypoErp.slnx -c Release --no-build --no-restore --filter 'Category!=E2E' --logger trx --results-directory /workspace/.dev/results
+    networks: [test]
+
+volumes:
+  pg-dev:
+
+networks:
+  dev:
+  test:

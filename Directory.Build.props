@@ -1,0 +1,15 @@
+<Project>
+  <PropertyGroup>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>14.0</LangVersion>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <AnalysisLevel>10.0</AnalysisLevel>
+
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+
+    <TypoErpBuildContext Condition="'$(TypoErpBuildContext)' == ''">local</TypoErpBuildContext>
+    <UseArtifactsOutput>true</UseArtifactsOutput>
+    <ArtifactsPath>$(MSBuildThisFileDirectory).dev/artifacts/$(TypoErpBuildContext)</ArtifactsPath>
+  </PropertyGroup>
+</Project>
