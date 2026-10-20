@@ -126,6 +126,66 @@ public abstract class StorageContractTests
         Assert.Empty(await List(storage, Key("")));
     }
 
+    [Theory]
+    [InlineData("Тег/Артикул", "ТЕГ/АРТИКУЛ", false)]
+    [InlineData("Тег/Артикул", "ТЕГ/АРТИКУЛ", true)]
+    [InlineData("Тег  один/Артикул  два", "Тег один/Артикул два", false)]
+    [InlineData("Тег  один/Артикул  два", "Тег один/Артикул два", true)]
+    [InlineData("Te\u0301g/Артику\u0306л", "Tég/Артикўл", false)]
+    [InlineData("Te\u0301g/Артику\u0306л", "Tég/Артикўл", true)]
+    public async Task DescendantsPreserveOriginalParentPaths(
+        string original,
+        string alias,
+        bool automaticParents
+    )
+    {
+        var storage = CreateStorage();
+        if (automaticParents)
+            await Put(storage, Key(original + "/исходный.txt"));
+        else
+            await storage.CreateDirectoryAsync(Key(original));
+        var parentBefore = await storage.GetMetadataAsync(Key(original));
+        await storage.CreateDirectoryAsync(Key(alias));
+        Assert.Equal(parentBefore, await storage.GetMetadataAsync(Key(alias)));
+
+        await Put(storage, Key(alias + "/Файл  e\u0301.txt"));
+        await Put(storage, Key(alias + "/Новый  каталог/Вложенный/Файл.txt"));
+        await storage.CreateDirectoryAsync(Key(alias + "/Пустой  каталог/Дочерний"));
+        await storage.CreateDirectoryAsync(Key(alias + "/НОВЫЙ КАТАЛОГ/Другой"));
+        await Put(storage, Key(alias + "/ПУСТОЙ КАТАЛОГ/файл.txt"));
+
+        var expectedPaths = new[]
+        {
+            original + "/Файл  e\u0301.txt",
+            original + "/Новый  каталог",
+            original + "/Новый  каталог/Вложенный",
+            original + "/Новый  каталог/Вложенный/Файл.txt",
+            original + "/Новый  каталог/Другой",
+            original + "/Пустой  каталог",
+            original + "/Пустой  каталог/Дочерний",
+            original + "/Пустой  каталог/файл.txt",
+        };
+        var descendants = await List(storage, Key(alias));
+        Assert.Equal(expectedPaths.Length + (automaticParents ? 1 : 0), descendants.Count);
+        foreach (var path in expectedPaths)
+        {
+            var entry = Assert.Single(descendants, entry => entry.Key.Path == path);
+            Assert.Equal(entry, await storage.GetMetadataAsync(Key(path)));
+        }
+        Assert.Equal("данные", await Read(storage, Key(alias + "/ФАЙЛ É.TXT")));
+        Assert.Equal(parentBefore, await storage.GetMetadataAsync(Key(original)));
+
+        var tree = await List(storage, Key(""));
+        foreach (var entry in tree)
+        {
+            var separator = entry.Key.Path.LastIndexOf('/');
+            if (separator < 0)
+                continue;
+            var parent = Assert.Single(tree, item => item.Key.Path == entry.Key.Path[..separator]);
+            Assert.Equal(StorageEntryKind.Directory, parent.Kind);
+        }
+    }
+
     [Fact]
     public async Task DirectoryCreationCannotReplaceFileOrUseFileAsParent()
     {

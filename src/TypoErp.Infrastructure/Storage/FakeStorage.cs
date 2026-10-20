@@ -160,8 +160,11 @@ public sealed class FakeStorage : IStorage
             CheckCollision(key);
             if (totalBytes + content.Length > maxTotalBytes)
                 throw new IOException("Превышен общий лимит памяти FakeStorage.");
-            CreateParents(key);
-            files.Add(Id(key), new(new(key, content.LongLength, DateTimeOffset.UtcNow), content));
+            var storedKey = CreateParents(key);
+            files.Add(
+                Id(storedKey),
+                new(new(storedKey, content.LongLength, DateTimeOffset.UtcNow), content)
+            );
             totalBytes += content.LongLength;
         }
         fault?.Invoke(StorageFaultPoint.AfterCreate, key);
@@ -206,10 +209,10 @@ public sealed class FakeStorage : IStorage
                 )
             )
                 throw new IOException("Ключ каталога занят файлом.");
-            CreateParents(key);
+            var storedKey = CreateParents(key);
             directories.TryAdd(
-                Id(key),
-                new(key, 0, DateTimeOffset.UtcNow, StorageEntryKind.Directory)
+                Id(storedKey),
+                new(storedKey, 0, DateTimeOffset.UtcNow, StorageEntryKind.Directory)
             );
         }
         fault?.Invoke(StorageFaultPoint.AfterCreateDirectory, key);
@@ -246,17 +249,22 @@ public sealed class FakeStorage : IStorage
         return ValueTask.FromResult(true);
     }
 
-    private void CreateParents(StorageKey key)
+    // Вызывается под gate: исходные имена родителей разрешаются при публикации записи.
+    private StorageKey CreateParents(StorageKey key)
     {
         var components = key.Path.Split('/');
-        for (var count = 1; count < components.Length; count++)
+        var parentPath = "";
+        for (var index = 0; index < components.Length - 1; index++)
         {
-            var parent = new StorageKey(key.Area, string.Join('/', components.Take(count)));
-            directories.TryAdd(
-                Id(parent),
-                new(parent, 0, DateTimeOffset.UtcNow, StorageEntryKind.Directory)
-            );
+            var parent = new StorageKey(key.Area, parentPath + components[index]);
+            if (!directories.TryGetValue(Id(parent), out var entry))
+            {
+                entry = new(parent, 0, DateTimeOffset.UtcNow, StorageEntryKind.Directory);
+                directories.Add(Id(parent), entry);
+            }
+            parentPath = entry.Key.Path + "/";
         }
+        return new StorageKey(key.Area, parentPath + components[^1]);
     }
 
     private static (StorageArea, string) Id(StorageKey key) => (key.Area, key.NormalizedPath);
