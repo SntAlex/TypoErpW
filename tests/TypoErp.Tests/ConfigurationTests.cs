@@ -1,8 +1,11 @@
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using TypoErp.Application.Storage;
 using TypoErp.Infrastructure;
+using TypoErp.Infrastructure.Storage;
 
 namespace TypoErp.Tests;
 
@@ -24,6 +27,9 @@ public sealed class ConfigurationTests
     {
         await using var factory = CreateFactory();
         using var client = factory.CreateClient();
+        var storage = factory.Services.GetRequiredService<IStorage>();
+        Assert.IsType<FakeStorage>(storage);
+        Assert.Same(storage, factory.Services.GetRequiredService<IStorage>());
         var home = await client.GetStringAsync("/");
         Assert.Contains("lang=\"ru\"", home);
         Assert.Contains("Каталог товаров", System.Net.WebUtility.HtmlDecode(home));

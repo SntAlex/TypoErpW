@@ -1,5 +1,7 @@
 using MudBlazor.Services;
+using TypoErp.Application.Storage;
 using TypoErp.Infrastructure;
+using TypoErp.Infrastructure.Storage;
 using TypoErp.Web.Components;
 using TypoErp.Web.Configuration;
 
@@ -27,6 +29,7 @@ builder
 builder.Services.AddRazorComponents().AddInteractiveServerComponents();
 builder.Services.AddMudServices();
 builder.Services.AddHealthChecks();
+builder.Services.AddSingleton<IStorage>(_ => new FakeStorage());
 
 var app = builder.Build();
 app.UseExceptionHandler("/Error", createScopeForErrors: true);
