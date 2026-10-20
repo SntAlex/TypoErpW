@@ -1,6 +1,9 @@
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using MudBlazor.Services;
 using TypoErp.Application.Storage;
 using TypoErp.Infrastructure;
+using TypoErp.Infrastructure.Catalog;
 using TypoErp.Infrastructure.Storage;
 using TypoErp.Web.Components;
 using TypoErp.Web.Configuration;
@@ -26,6 +29,10 @@ builder
         "Проверьте поставщика Fake и пути в настройках Storage."
     )
     .ValidateOnStart();
+builder.Services.AddDbContextFactory<CatalogDbContext>(
+    (services, options) =>
+        options.UseNpgsql(services.GetRequiredService<IOptions<DatabaseOptions>>().Value.App)
+);
 builder.Services.AddRazorComponents().AddInteractiveServerComponents();
 builder.Services.AddMudServices();
 builder.Services.AddHealthChecks();

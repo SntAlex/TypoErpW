@@ -37,7 +37,7 @@ Codex CLI работает на хосте.
 Не подключайте каталог настоящих товаров.
 
 Версии: SDK 10.0.402 (global.json и Compose), runtime 10.0.13,
-MudBlazor 9.11.0, Npgsql 10.0.3. Пакеты закреплены lock-файлами.
+MudBlazor 9.11.0, Npgsql/EF provider 10.0.3, EF Core 10.0.13. Пакеты закреплены lock-файлами.
 
 Проверить конфигурацию без вывода секретов:
 
@@ -104,6 +104,27 @@ XML-файлы (в том числе проекты и solution). Razor, JS и C
     docker compose --profile checks down
 
 Не добавлять --volumes или -v: рабочая БД должна сохраняться.
+
+## Модель и миграции каталога
+
+Модель `Infrastructure/Catalog` и начальная миграция хранятся в репозитории.
+Web регистрирует `IDbContextFactory<CatalogDbContext>`; каждый сценарий создаёт
+и освобождает собственный контекст. Запуск Web не применяет миграции автоматически.
+Решения о кандидатах конфликтов и резервациях — [ADR-003](docs/decisions/ADR-003.md).
+
+После изменения модели сгенерировать миграцию без подключения к БД:
+
+    docker compose run --rm --no-deps web dotnet tool restore
+    docker compose run --rm --no-deps web dotnet ef migrations add Название --project src/TypoErp.Infrastructure --output-dir Catalog/Migrations
+
+Явно применить миграции к dev-БД (после её запуска):
+
+    docker compose run --rm --no-deps web bash -ec 'dotnet ef database update --project src/TypoErp.Infrastructure --connection "$ConnectionStrings__App"'
+
+Строка берётся из окружения контейнера. Не подставляйте пароль вручную в команду
+и не выводите его. В T005 эта команда к dev-БД не запускалась.
+Интеграционные тесты самостоятельно применяют/откатывают миграции только в
+проверенной `typoerp_test`; они не доказывают сохранность после уничтожения контейнера.
 
 ## PostgreSQL в DBeaver
 

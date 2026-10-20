@@ -1,10 +1,12 @@
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using TypoErp.Application.Storage;
 using TypoErp.Infrastructure;
+using TypoErp.Infrastructure.Catalog;
 using TypoErp.Infrastructure.Storage;
 
 namespace TypoErp.Tests;
@@ -44,6 +46,20 @@ public sealed class ConfigurationTests
             "Страница не найдена",
             System.Net.WebUtility.HtmlDecode(await missing.Content.ReadAsStringAsync())
         );
+    }
+
+    [Fact]
+    public async Task CatalogContextsAreIndependentAndDoNotConnectAtStartup()
+    {
+        await using var factory = CreateFactory();
+        var contexts = factory.Services.GetRequiredService<IDbContextFactory<CatalogDbContext>>();
+        await using var first = await contexts.CreateDbContextAsync();
+        await using var second = await contexts.CreateDbContextAsync();
+        Assert.NotSame(first, second);
+        Assert.Equal("Npgsql.EntityFrameworkCore.PostgreSQL", first.Database.ProviderName);
+        Assert.Equal(System.Data.ConnectionState.Closed, first.Database.GetDbConnection().State);
+        first.Products.Add(new CatalogProduct());
+        Assert.Empty(second.ChangeTracker.Entries());
     }
 
     [Theory]
