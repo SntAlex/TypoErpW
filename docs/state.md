@@ -7,10 +7,10 @@
 
 ## Текущая задача
 
-Нет задачи InProgress. [T027](tasks/T027.md) завершена:
-префикс файла извлекается до нормализации, F003 исправлен.
-T003/T026/T004 повторно Done; T005 Ready.
-Самостоятельное review — [REVIEW-010](reviews/REVIEW-010.md).
+Нет задачи InProgress. Завершено полное [REVIEW-011](reviews/REVIEW-011.md)
+по R001–R022 на HEAD `eee2e80`: новых подтверждённых дефектов нет.
+F001–F003 остаются исправленными; T003/T026/T004/T027 Done, T005 Ready.
+Полного соответствия ещё нет: остальные сценарии каталога в backlog.
 
 ## Следующее действие
 
@@ -30,13 +30,12 @@ T023 остаётся итоговым review после реализации к
 
 ## Реальные проверки
 
-- T027 до исправления: 10 failed / 0 passed / 0 skipped, F003 воспроизведён.
-- После исправления: правила товара/имён/Storage — 172 passed, без ошибок/пропусков.
-- После tool restore и CSharpier format: `docker compose run --rm check` — exit 0;
+- REVIEW-011: `docker compose run --rm check` — exit 0;
   Release build без предупреждений/ошибок; CSharpier check — 29 файлов;
   194 passed / 0 failed / 0 skipped, включая отдельную тестовую PostgreSQL.
-- Документы: 2 passed / 0 failed / 0 skipped, граф без циклов, diff-check — exit 0.
-- Команды, TRX и ограничения — T027 и REVIEW-010.
+- Дополнительная диагностика правил/Storage: 10 351 успешная / 0 неуспешных проверок.
+- Документы: 2 passed; граф 27 задач без циклов; `git diff --check` — exit 0.
+- Команды, TRX, матрица покрытия и ограничения — REVIEW-011; исправление — T027.
 - Гарантии Storage: [ADR-002](decisions/ADR-002.md); имена: [ADR-001](decisions/ADR-001.md).
 
 ## Ограничения
