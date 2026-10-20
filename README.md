@@ -115,16 +115,52 @@ Web регистрирует `IDbContextFactory<CatalogDbContext>`; каждый
 После изменения модели сгенерировать миграцию без подключения к БД:
 
     docker compose run --rm --no-deps web dotnet tool restore
-    docker compose run --rm --no-deps web dotnet ef migrations add Название --project src/TypoErp.Infrastructure --output-dir Catalog/Migrations
+    docker compose run --rm --no-deps web dotnet ef migrations add Название --project src/TypoErp.Infrastructure --context CatalogDbContext --output-dir Catalog/Migrations
 
 Явно применить миграции к dev-БД (после её запуска):
 
-    docker compose run --rm --no-deps web bash -ec 'dotnet ef database update --project src/TypoErp.Infrastructure --connection "$ConnectionStrings__App"'
+    docker compose run --rm --no-deps web bash -ec 'dotnet ef database update --context CatalogDbContext --project src/TypoErp.Infrastructure --connection "$ConnectionStrings__App"'
 
 Строка берётся из окружения контейнера. Не подставляйте пароль вручную в команду
 и не выводите его. В T005 эта команда к dev-БД не запускалась.
 Интеграционные тесты самостоятельно применяют/откатывают миграции только в
 проверенной `typoerp_test`; они не доказывают сохранность после уничтожения контейнера.
+
+## Первый администратор (T028)
+
+Сотрудники хранятся в отдельной схеме `access` через ASP.NET Core Identity.
+История миграций независима от каталога; при старте Web миграции и создание
+администратора автоматически не выполняются. Вход и управление сотрудниками
+ещё предстоят в T006. Этот раздел описывает подготовку данных.
+
+После запуска dev-БД явно примените миграцию Identity:
+
+    docker compose run --rm --no-deps web bash -ec 'dotnet ef database update --context AccessDbContext --project src/TypoErp.Infrastructure --connection "$ConnectionStrings__App"'
+
+Затем из интерактивного терминала выполните:
+
+    docker compose run --rm --no-deps web dotnet run --project src/TypoErp.Web --no-launch-profile -- --create-admin
+
+Команда спрашивает логин, пароль и подтверждение пароля. Ввод пароля скрыт.
+Не передавайте логин/пароль аргументами, через pipe или общие настройки:
+команда принимает только `--create-admin` и требует терминал (без `-T`).
+HTTP-сервер при этом не запускается; exit 0 означает создание, exit 1 — отказ.
+Логин допускает кириллицу, до 256 символов, без управляющих символов и пробелов
+по краям. Пароль проверяет Identity со стандартными требованиями: от 6 символов,
+строчная и заглавная латинские буквы, цифра и специальный символ.
+
+Создание сотрудника с признаком администратора и аудит выполняются одной
+транзакцией. Повторная/конкурентная команда не создаёт второго администратора.
+Наличие любого сотрудника или успешного аудита первоначальной настройки
+блокирует bootstrap, включая случай последующего удаления сотрудника.
+Ошибки валидации и повторные обращения сохраняются в аудите без введённых
+логина/пароля; несовпадение подтверждения и отсутствие терминала отклоняются
+локально до обращения в БД. При недоступности БД записать аудит невозможно;
+команда выдаёт ошибку, а не успех. После неопределённого результата commit
+проверьте сотрудников и аудит, прежде чем повторять.
+
+В T028 эти команды изменения dev-БД не выполнялись: проверки используют только
+отдельную тестовую PostgreSQL. Решения — [ADR-004](docs/decisions/ADR-004.md).
 
 ## PostgreSQL в DBeaver
 

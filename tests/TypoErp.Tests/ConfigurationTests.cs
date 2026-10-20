@@ -6,6 +6,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using TypoErp.Application.Storage;
 using TypoErp.Infrastructure;
+using TypoErp.Infrastructure.Access;
 using TypoErp.Infrastructure.Catalog;
 using TypoErp.Infrastructure.Storage;
 
@@ -59,6 +60,22 @@ public sealed class ConfigurationTests
         Assert.Equal("Npgsql.EntityFrameworkCore.PostgreSQL", first.Database.ProviderName);
         Assert.Equal(System.Data.ConnectionState.Closed, first.Database.GetDbConnection().State);
         first.Products.Add(new CatalogProduct());
+        Assert.Empty(second.ChangeTracker.Entries());
+    }
+
+    [Fact]
+    public async Task AccessContextsAreScopedAndDoNotConnectAtStartup()
+    {
+        await using var factory = CreateFactory();
+        await using var firstScope = factory.Services.CreateAsyncScope();
+        await using var secondScope = factory.Services.CreateAsyncScope();
+        var first = firstScope.ServiceProvider.GetRequiredService<AccessDbContext>();
+        var second = secondScope.ServiceProvider.GetRequiredService<AccessDbContext>();
+        Assert.NotSame(first, second);
+        Assert.Same(first, firstScope.ServiceProvider.GetRequiredService<AccessDbContext>());
+        Assert.Equal(System.Data.ConnectionState.Closed, first.Database.GetDbConnection().State);
+        Assert.Empty(first.ChangeTracker.Entries());
+        first.Users.Add(new Employee { UserName = "test" });
         Assert.Empty(second.ChangeTracker.Entries());
     }
 

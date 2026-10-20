@@ -3,14 +3,26 @@ using Microsoft.Extensions.Options;
 using MudBlazor.Services;
 using TypoErp.Application.Storage;
 using TypoErp.Infrastructure;
+using TypoErp.Infrastructure.Access;
 using TypoErp.Infrastructure.Catalog;
 using TypoErp.Infrastructure.Storage;
+using TypoErp.Web;
 using TypoErp.Web.Components;
 using TypoErp.Web.Configuration;
 
-var builder = WebApplication.CreateBuilder(args);
+var setupMode = args.Contains("--create-admin", StringComparer.Ordinal);
+if (setupMode && args.Length != 1)
+{
+    Console.Error.WriteLine(
+        "Команда --create-admin не принимает дополнительные аргументы. Логин и пароль вводятся интерактивно."
+    );
+    Environment.ExitCode = 1;
+    return;
+}
+var builder = WebApplication.CreateBuilder(setupMode ? [] : args);
 builder.Logging.ClearProviders();
-builder.Logging.AddJsonConsole();
+if (!setupMode)
+    builder.Logging.AddJsonConsole();
 
 builder
     .Services.AddOptions<DatabaseOptions>()
@@ -33,6 +45,15 @@ builder.Services.AddDbContextFactory<CatalogDbContext>(
     (services, options) =>
         options.UseNpgsql(services.GetRequiredService<IOptions<DatabaseOptions>>().Value.App)
 );
+builder.Services.AddAccess(builder.Configuration.GetConnectionString("App") ?? "");
+if (setupMode)
+{
+    // This explicit mode never starts HTTP or applies migrations.
+    using var setupApp = builder.Build();
+    Environment.ExitCode = await AdministratorSetupConsole.RunAsync(setupApp.Services);
+    return;
+}
+
 builder.Services.AddRazorComponents().AddInteractiveServerComponents();
 builder.Services.AddMudServices();
 builder.Services.AddHealthChecks();
