@@ -163,6 +163,75 @@ public sealed class NameRulesTests
         Assert.Throws<ArgumentException>(() => NameChangePlanner.Plan(["a"], [malformed], new()));
     }
 
+    [Theory]
+    [InlineData(false, false, null)]
+    [InlineData(false, true, null)]
+    [InlineData(true, false, null)]
+    [InlineData(true, true, null)]
+    [InlineData(false, false, 200)]
+    [InlineData(false, true, 200)]
+    [InlineData(true, false, 200)]
+    [InlineData(true, true, 200)]
+    public void NormalizationFailuresBlockEveryInputWithoutLosingOtherChanges(
+        bool normalize,
+        bool sanitize,
+        int? businessMaximum
+    )
+    {
+        var options = new NameChangeOptions
+        {
+            NormalizePhysicalNames = normalize,
+            RemoveForbiddenCharacters = sanitize,
+            BusinessMaxCharacters = businessMaximum,
+        };
+        foreach (var invalid in new[] { "\uFFFE", new string((char)0xd800, 1) })
+        {
+            Assert.Throws<ArgumentException>(() => NameNormalizer.Normalize(invalid));
+            var issue = Assert.Single(
+                PortableNameRules.ValidateComponent(invalid, new(), businessMaximum)
+            );
+            Assert.Equal("InvalidUnicode", issue.Code);
+            Assert.Equal("Имя содержит некорректную последовательность Unicode.", issue.Message);
+            foreach (
+                var inputs in new[]
+                {
+                    new[] { invalid },
+                    new[] { invalid, invalid },
+                    new[] { invalid, "Е\u0308", invalid, "OK😀" },
+                }
+            )
+            {
+                var plan = NameChangePlanner.Plan(inputs, [], options);
+                Assert.Equal(inputs.Length, plan.Count);
+                for (var index = 0; index < inputs.Length; index++)
+                {
+                    var change = plan[index];
+                    Assert.Equal(inputs[index], change.OriginalName);
+                    if (inputs[index] == invalid)
+                    {
+                        Assert.Equal(invalid, change.TargetName);
+                        Assert.Null(change.NormalizedKey);
+                        Assert.False(change.CanApply);
+                        Assert.Equal(issue, Assert.Single(change.Issues));
+                    }
+                    else
+                    {
+                        Assert.True(change.CanApply);
+                        Assert.Empty(change.Issues);
+                        Assert.Equal(NameNormalizer.Normalize(inputs[index]), change.NormalizedKey);
+                        Assert.Equal(
+                            normalize ? change.NormalizedKey : inputs[index],
+                            change.TargetName
+                        );
+                    }
+                }
+            }
+            Assert.Throws<ArgumentException>(() =>
+                NameChangePlanner.Plan(["ok"], [invalid], options)
+            );
+        }
+    }
+
     [Fact]
     public void InvalidLimitsCannotDisableValidation()
     {

@@ -43,10 +43,8 @@ public static class PortableNameRules
         {
             if (StrictUtf8.GetByteCount(value) > limits.MaxComponentUtf8Bytes)
                 issues.Add(new("ComponentBytes", "Превышен лимит UTF-8 байтов компонента пути."));
-            if (
-                businessMaxCharacters is int maximum
-                && NameNormalizer.Normalize(value).Length > maximum
-            )
+            var normalized = NameNormalizer.Normalize(value);
+            if (businessMaxCharacters is int maximum && normalized.Length > maximum)
                 issues.Add(
                     new("BusinessCharacters", $"Нормализованное имя длиннее {maximum} символов.")
                 );
