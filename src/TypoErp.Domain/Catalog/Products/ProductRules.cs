@@ -88,10 +88,18 @@ public static class ProductRules
                 continue;
             }
             var dot = key.LastIndexOf('.');
-            var stem = dot >= 0 ? key[..dot] : key;
             var extension = dot >= 0 ? key[(dot + 1)..] : "";
-            var boundary = stem.IndexOfAny([' ', '_']);
-            var prefix = boundary >= 0 ? stem[..boundary] : stem;
+            // Extract before normalization so a leading delimiter keeps the prefix empty.
+            var originalDot = entry.Name.LastIndexOf('.');
+            var stem = originalDot >= 0 ? entry.Name[..originalDot] : entry.Name;
+            var boundary = 0;
+            while (
+                boundary < stem.Length
+                && stem[boundary] != '_'
+                && !char.IsWhiteSpace(stem[boundary])
+            )
+                boundary++;
+            var prefix = NameNormalizer.Normalize(stem[..boundary]);
             var kind = ProductFileKind.Assembly;
             if (prefix is "cover" or "video")
             {

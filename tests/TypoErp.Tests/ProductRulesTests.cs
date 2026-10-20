@@ -39,6 +39,8 @@ public sealed class ProductRulesTests
     [InlineData("Е\u0308Ж_01.PDF", "ёж")]
     [InlineData("card\u00a001.pdf", "card")]
     [InlineData(".hidden.pdf", ".hidden")]
+    [InlineData("card\u200301.pdf", "card")]
+    [InlineData("Е\u0308Ж\u00a001.PDF", "ёж")]
     public void CategoryUsesFirstDelimiterAndLastExtension(string file, string category)
     {
         var result = ProductRules.Validate(Product(file));
@@ -53,6 +55,8 @@ public sealed class ProductRulesTests
     [InlineData("cover.png", ProductFileKind.Cover)]
     [InlineData("video_1.mp4", ProductFileKind.VideoCover)]
     [InlineData("VIDEO.webm", ProductFileKind.VideoCover)]
+    [InlineData("COVER\u00a001.JPG", ProductFileKind.Cover)]
+    [InlineData("VIDEO\u200301.MP4", ProductFileKind.VideoCover)]
     public void RecognizedMediaAreExcludedFromCategory(string name, ProductFileKind kind)
     {
         var result = ProductRules.Validate(Product("card.pdf", name));
@@ -165,6 +169,53 @@ public sealed class ProductRulesTests
         var result = ProductRules.Validate(Product(file));
         Assert.False(result.IsValid);
         Assert.Null(result.CategoryKey);
+        Assert.Contains(result.Issues, issue => issue.Code == "CategoryAmbiguous");
+    }
+
+    [Theory]
+    [InlineData(" card.pdf")]
+    [InlineData("  card_01.pdf")]
+    [InlineData("\u00a0card.pdf")]
+    [InlineData("\u2003card_01.pdf")]
+    [InlineData(" card.part_01.tar.gz")]
+    public void LeadingWhitespacePreservesEmptyAssemblyPrefix(string file)
+    {
+        var result = ProductRules.Validate(Product(file));
+        Assert.False(result.IsValid);
+        Assert.Null(result.CategoryKey);
+        var classified = Assert.Single(result.Files);
+        Assert.Equal(file, classified.Name);
+        Assert.Equal("", classified.Prefix);
+        Assert.Equal(ProductFileKind.Assembly, classified.Kind);
+        Assert.Contains(result.Issues, issue => issue.Code == "CategoryAmbiguous");
+    }
+
+    [Theory]
+    [InlineData(" cover.jpg")]
+    [InlineData(" video.mp4")]
+    [InlineData("\u00a0cover.jpg")]
+    [InlineData("\u00a0video.mp4")]
+    public void LeadingWhitespaceDoesNotCreateMediaPrefix(string file)
+    {
+        var result = ProductRules.Validate(Product("card.pdf", file));
+        Assert.False(result.IsValid);
+        Assert.Null(result.CategoryKey);
+        Assert.False(result.HasCover);
+        Assert.False(result.HasVideoCover);
+        Assert.Equal("", result.Files[1].Prefix);
+        Assert.Equal(ProductFileKind.Assembly, result.Files[1].Kind);
+        Assert.Contains(result.Issues, issue => issue.Code == "CategoryAmbiguous");
+    }
+
+    [Fact]
+    public void PrefixExtractionDoesNotChangeNormalizedFileIdentity()
+    {
+        var result = ProductRules.Validate(Product(" card.pdf", "CARD.PDF"));
+        Assert.False(result.IsValid);
+        Assert.Equal(2, result.Files.Count);
+        Assert.Equal("", result.Files[0].Prefix);
+        Assert.Equal("card", result.Files[1].Prefix);
+        Assert.Contains(result.Issues, issue => issue.Code == "FileNameConflict");
         Assert.Contains(result.Issues, issue => issue.Code == "CategoryAmbiguous");
     }
 
