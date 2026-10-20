@@ -1,0 +1,16 @@
+@inherits LayoutComponentBase
+
+<MudThemeProvider />
+<MudPopoverProvider />
+<MudDialogProvider />
+<MudSnackbarProvider />
+<MudLayout>
+    <MudAppBar Elevation="1"><MudText Typo="Typo.h6">TypoErp</MudText></MudAppBar>
+    <MudMainContent>
+        <MudContainer MaxWidth="MaxWidth.Large" Class="mt-8">@Body</MudContainer>
+    </MudMainContent>
+</MudLayout>
+<div id="blazor-error-ui" data-nosnippet>
+    Произошла ошибка. <a href="." class="reload">Перезагрузить страницу</a>
+    <span class="dismiss">×</span>
+</div>

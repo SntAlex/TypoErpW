@@ -1,0 +1,11 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/TypoErp.Application/TypoErp.Application.csproj" />
+    <Project Path="src/TypoErp.Domain/TypoErp.Domain.csproj" />
+    <Project Path="src/TypoErp.Infrastructure/TypoErp.Infrastructure.csproj" />
+    <Project Path="src/TypoErp.Web/TypoErp.Web.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/TypoErp.Tests/TypoErp.Tests.csproj" />
+  </Folder>
+</Solution>

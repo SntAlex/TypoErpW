@@ -157,6 +157,8 @@ ID задач и требований не переиспользуй.
 - выполнены критерии приёмки;
 - добавлены необходимые содержательные проверки;
 - выполнены применимые проверки;
+- после реализации кода и его тестирования выполнено форматирование CSharpier;
+- проверка CSharpier подтверждает отсутствие неотформатированных файлов;
 - проведено самостоятельное review;
 - устранены относящиеся к задаче дефекты;
 - актуализирована документация;
@@ -205,6 +207,9 @@ Codex работает на хосте.
 Основные команды:
 - docker compose run --rm --no-deps web dotnet --info
 - docker compose up -d web
+- docker compose run --rm --no-deps web dotnet tool restore
+- docker compose run --rm --no-deps web dotnet csharpier format .
+- docker compose run --rm --no-deps web dotnet csharpier check .
 - docker compose run --rm check
 - docker compose logs --tail=100 web
 - docker compose --profile checks down
@@ -214,6 +219,12 @@ Codex работает на хосте.
 
 Для генерации проекта используй одноразовый web-контейнер
 с переопределённой командой dotnet.
+
+После реализации кода и его тестирования запускай CSharpier из корня проекта:
+сначала `dotnet tool restore`, затем `dotnet csharpier format .` через web-контейнер
+командами выше. После форматирования выполни итоговый `docker compose run --rm check`.
+Версия инструмента закреплена в `dotnet-tools.json`. CSharpier форматирует C# и XML;
+Razor, JS и CSS им не форматируются.
 
 Не устанавливай .NET SDK или Node.js на хост без необходимости.
 Не добавляй shell-обёртки, Makefile, новые Compose-файлы и сервисы,

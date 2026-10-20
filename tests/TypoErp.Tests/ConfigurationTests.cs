@@ -1,0 +1,81 @@
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Options;
+using TypoErp.Infrastructure;
+
+namespace TypoErp.Tests;
+
+public sealed class ConfigurationTests
+{
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("Password=sentinel-secret")]
+    [InlineData("Host=db;Database=typoerp_dev;Username=typoerp")]
+    [InlineData("invalid=sentinel-secret")]
+    public void IncompleteOrMalformedDatabaseSettingsAreRejected(string? value)
+    {
+        Assert.False(DatabaseConfiguration.IsValid(value));
+    }
+
+    [Fact]
+    public async Task HomeAndHealthAreAvailable()
+    {
+        await using var factory = CreateFactory();
+        using var client = factory.CreateClient();
+        var home = await client.GetStringAsync("/");
+        Assert.Contains("lang=\"ru\"", home);
+        Assert.Contains("Каталог товаров", System.Net.WebUtility.HtmlDecode(home));
+        Assert.Contains("mud-typography", home);
+        Assert.Contains("MudBlazor.min.js", home);
+        Assert.Contains("blazor.web.js", home);
+        Assert.Contains("\"type\":\"server\"", home);
+        Assert.Equal("Healthy", await client.GetStringAsync("/health"));
+        using var missing = await client.GetAsync("/missing");
+        Assert.Equal(System.Net.HttpStatusCode.NotFound, missing.StatusCode);
+        Assert.Contains(
+            "Страница не найдена",
+            System.Net.WebUtility.HtmlDecode(await missing.Content.ReadAsStringAsync())
+        );
+    }
+
+    [Theory]
+    [InlineData("ConnectionStrings:App", "invalid=sentinel-secret")]
+    [InlineData("Storage:Provider", "Local")]
+    [InlineData("Storage:Root", "relative")]
+    [InlineData("Storage:CatalogDirectory", "../catalog")]
+    [InlineData("Storage:ControlDirectory", "catalog")]
+    public void InvalidConfigurationStopsStartupWithoutExposingValues(string key, string value)
+    {
+        using var factory = CreateFactory(key, value);
+        var error = Assert.Throws<OptionsValidationException>(() => factory.CreateClient());
+        Assert.DoesNotContain("sentinel-secret", error.ToString());
+    }
+
+    private static WebApplicationFactory<Program> CreateFactory(
+        string? key = null,
+        string? value = null
+    ) =>
+        new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        {
+            builder.UseEnvironment("Testing");
+            builder.ConfigureAppConfiguration(
+                (_, configuration) =>
+                {
+                    var values = new Dictionary<string, string?>
+                    {
+                        ["ConnectionStrings:App"] =
+                            "Host=unused;Database=unused;Username=unused;Password=unused",
+                        ["Storage:Provider"] = "Fake",
+                        ["Storage:Root"] = "/storage",
+                        ["Storage:CatalogDirectory"] = "catalog",
+                        ["Storage:ControlDirectory"] = ".typoerp",
+                    };
+                    if (key is not null)
+                        values[key] = value;
+                    configuration.AddInMemoryCollection(values);
+                }
+            );
+        });
+}

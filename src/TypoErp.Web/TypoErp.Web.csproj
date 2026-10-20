@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../TypoErp.Application/TypoErp.Application.csproj" />
+    <ProjectReference Include="../TypoErp.Infrastructure/TypoErp.Infrastructure.csproj" />
+    <PackageReference Include="MudBlazor" Version="9.11.0" />
+  </ItemGroup>
+</Project>

@@ -28,3 +28,6 @@ test-results/
 
 # Local logs
 *.log
+
+# CSharpier local cache (container user without a home directory)
+/CSharpier/.formattingCache

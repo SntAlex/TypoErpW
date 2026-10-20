@@ -1,0 +1,14 @@
+@page "/Error"
+@using System.Diagnostics
+
+<PageTitle>Ошибка — TypoErp</PageTitle>
+<MudText Typo="Typo.h1">Не удалось выполнить запрос</MudText>
+<MudText>Попробуйте перезагрузить страницу.</MudText>
+@if (HttpContext is not null)
+{
+    <MudText>Код запроса: @(Activity.Current?.Id ?? HttpContext.TraceIdentifier)</MudText>
+}
+
+@code {
+    [CascadingParameter] private HttpContext? HttpContext { get; set; }
+}

@@ -28,25 +28,24 @@ Codex CLI работает на хосте.
 Начальная реализация использует FakeStorage.
 Настоящие товары к среде разработки не подключаются.
 
-## До первой задачи
+## Подготовка и запуск
 
-В репозитории ещё нет приложения и TypoErp.slnx.
+Нужны Docker Engine и Docker Compose v2.
+При первом запуске создайте `.env` по `.env.example`, замените оба значения
+паролей и задайте DEV_UID/DEV_GID своего пользователя (`id -u`, `id -g`).
+Создайте локальный каталог `mkdir -p .dev/storage`.
+Не подключайте каталог настоящих товаров.
 
-Проверить Compose:
+Версии: SDK 10.0.402 (global.json и Compose), runtime 10.0.13,
+MudBlazor 9.11.0, Npgsql 10.0.3. Пакеты закреплены lock-файлами.
+
+Проверить конфигурацию без вывода секретов:
 
     docker compose config --quiet
 
 Проверить SDK:
 
     docker compose run --rm --no-deps web dotnet --info
-
-Начать работу агента из корня репозитория:
-
-    codex "Выполни следующую задачу из docs/backlog.md."
-
-Первая задача T001 создаст solution, проекты и необходимые проверки.
-
-## После T001
 
 Запустить приложение и рабочую БД:
 
@@ -56,9 +55,40 @@ Codex CLI работает на хосте.
 
     http://localhost:8080
 
+На главной — пустая русская страница каталога. `/health` проверяет жизнеспособность
+процесса и отвечает `Healthy`; доступность БД и Storage он пока не проверяет.
+Blazor работает в Interactive Server, стили и скрипты MudBlazor поставляются локально.
+
 Проверить сборку, форматирование и тесты без E2E:
 
     docker compose run --rm check
+
+`check` восстанавливает локальные инструменты, выполняет locked restore, Release-сборку,
+проверку CSharpier и VSTest-тесты из `tests/TypoErp.Tests`. Отсутствие тестового проекта или выбранных
+тестов считается ошибкой. TRX-отчёты находятся в `.dev/results`.
+Проверяются HTTP-страницы, настройки, документация и реальная тестовая PostgreSQL.
+Тесты читают только `ConnectionStrings__TestDatabase`, до подключения проверяют
+хост `db-test`, базу и пользователя `typoerp_test`, затем проверяют идентичность
+на сервере. Рабочая строка `ConnectionStrings__App` тестами БД не используется.
+
+После реализации кода и его тестирования запустите форматирование из корня проекта:
+
+    docker compose run --rm --no-deps web dotnet tool restore
+    docker compose run --rm --no-deps web dotnet csharpier format .
+
+Затем выполните итоговый `docker compose run --rm check`.
+Для отдельной проверки без изменения файлов:
+
+    docker compose run --rm --no-deps web dotnet csharpier check .
+
+CSharpier 1.3.0 закреплён в `dotnet-tools.json` и форматирует C# и поддерживаемые
+XML-файлы (в том числе проекты и solution). Razor, JS и CSS он не форматирует.
+Используются стандартные правила; `.gitignore` исключает `.dev`, bin и obj.
+Подключение следует [официальной инструкции](https://csharpier.com/docs/Installation).
+
+Настройки `ConnectionStrings:App` и `Storage` валидируются при запуске.
+Сейчас допустим только поставщик `Fake` как настройка; сам адаптер появится в T004.
+Строки подключения задаются окружением; логи приложения выводятся в JSON.
 
 Посмотреть логи:
 
