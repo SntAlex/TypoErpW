@@ -1,0 +1,80 @@
+@page "/catalog/lease"
+@attribute [Authorize]
+@implements IAsyncDisposable
+@using Microsoft.Extensions.Options
+@using TypoErp.Application.Catalog.Editing
+@using TypoErp.Infrastructure.Access
+@using TypoErp.Web.Access
+@using TypoErp.Web.Catalog
+@inject ICatalogLeaseReservations Reservations
+@inject AuthenticationStateProvider AuthenticationState
+@inject IOptions<CatalogLeaseOptions> LeaseOptions
+@inject ILogger<CatalogLeaseClient> Logger
+
+<PageTitle>Аренда каталога — TypoErp</PageTitle>
+<MudText Typo="Typo.h4" GutterBottom="true">Аренда каталога</MudText>
+<p>Резервирование ещё не разрешает редактирование. Для него необходима успешная синхронизация каталога.</p>
+<p>Продление выполняется автоматически, пока открыта эта страница. При уходе аренда освобождается.
+    После потери соединения аренда может сохраняться до завершения сессии страницы или окончания срока.</p>
+@if (_client?.Message is { } message)
+{
+    <p role="status">@message</p>
+}
+@if (_client?.State is { EmployeeId: not null } state)
+{
+    <dl>
+        <dt>Владелец (ID сотрудника)</dt><dd>@state.EmployeeId</dd>
+        <dt>Получена (UTC)</dt><dd>@FormatTime(state.AcquiredAt)</dd>
+        <dt>Последнее продление (UTC)</dt><dd>@FormatTime(state.HeartbeatAt)</dd>
+        <dt>Срок аренды (UTC)</dt><dd>@FormatTime(state.ExpiresAt)</dd>
+    </dl>
+}
+<fieldset disabled="@_busy">
+    <button type="button" @onclick="RefreshAsync">Обновить состояние аренды</button>
+    <button type="button" disabled="@(_client?.Token is not null)" @onclick="ReserveAsync">Зарезервировать аренду</button>
+    <button type="button" disabled="@(_client?.Token is null)" @onclick="ReleaseAsync">Освободить аренду</button>
+    @if (_client?.State is { EmployeeId: not null } reservedState)
+    {
+        <button type="button" @onclick="() => ForceReleaseAsync(reservedState.Generation)">Принудительно освободить резервирование (только администратор)</button>
+    }
+</fieldset>
+
+@code {
+    private CatalogLeaseClient? _client;
+    private bool _busy;
+    private bool _disposed;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _client = new(Reservations,
+            async () => SessionPrincipal.GetAccessSession((await AuthenticationState.GetAuthenticationStateAsync()).User),
+            TimeSpan.FromSeconds(LeaseOptions.Value.HeartbeatIntervalSeconds), Logger,
+            () => _disposed ? Task.CompletedTask : InvokeAsync(StateHasChanged));
+        await RunAsync(() => _client.RefreshAsync());
+    }
+
+    private async Task RefreshAsync() => await RunAsync(() => _client!.RefreshAsync());
+
+    private async Task ReserveAsync() => await RunAsync(() => _client!.ReserveAsync());
+    private async Task ReleaseAsync() => await RunAsync(() => _client!.ReleaseAsync());
+
+    private async Task ForceReleaseAsync(long generation) => await RunAsync(() => _client!.ForceReleaseAsync(generation));
+
+    private async Task RunAsync(Func<Task> operation)
+    {
+        if (_busy || _disposed)
+            return;
+        _busy = true;
+        try { await operation(); }
+        finally { _busy = false; }
+    }
+
+    private static string FormatTime(DateTimeOffset? time) => time?.UtcDateTime.ToString("dd.MM.yyyy HH:mm:ss") ?? "—";
+
+    public async ValueTask DisposeAsync()
+    {
+        _disposed = true;
+        if (_client is not null)
+            await _client.DisposeAsync();
+    }
+}

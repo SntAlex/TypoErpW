@@ -13,7 +13,7 @@ namespace TypoErp.Tests;
 
 [Trait("Category", "Integration")]
 [Collection("AccessDatabase")]
-public sealed class CatalogLeaseReservationTests(AccessDatabaseFixture fixture)
+public sealed partial class CatalogLeaseReservationTests(AccessDatabaseFixture fixture)
     : IClassFixture<AccessDatabaseFixture>
 {
     private const string Password = "Test-only!Lease42";
@@ -74,6 +74,234 @@ public sealed class CatalogLeaseReservationTests(AccessDatabaseFixture fixture)
             .ServiceProvider.GetRequiredService<AccessDbContext>()
             .CatalogLeaseReservations.AsNoTracking()
             .SingleAsync();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ForceRechecksAdministratorAfterRowWaitAndSupportsCancellation(bool cancel)
+    {
+        var admin = await SeedAsync();
+        await using var services = fixture.CreateServices();
+        var leases = services.GetRequiredService<ICatalogLeaseReservations>();
+        var reserved = await leases.ReserveAsync(admin);
+        var before = await ReadAsync();
+        await using var scope = services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AccessDbContext>();
+        await using var transaction = await db.Database.BeginTransactionAsync();
+        await db
+            .CatalogLeaseReservations.FromSqlRaw(
+                "SELECT * FROM access.\"CatalogLeaseReservations\" WHERE \"Id\" = 1 FOR UPDATE"
+            )
+            .SingleAsync();
+        using var stop = new CancellationTokenSource();
+        var pending = leases.ForceReleaseAsync(admin, reserved.State!.Generation, stop.Token);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        while (
+            await db
+                .Database.SqlQuery<int>(
+                    $"SELECT count(*)::int AS \"Value\" FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%CatalogLeaseReservations%'"
+                )
+                .SingleAsync(deadline.Token) == 0
+        )
+        {
+            await Task.Delay(10, deadline.Token);
+            // The coordinator performs an administrator precheck before reaching the row lock.
+            // Refresh PostgreSQL's transaction-local statistics snapshot while observing it.
+            await db.Database.ExecuteSqlRawAsync("SELECT pg_stat_clear_snapshot()", deadline.Token);
+        }
+        if (cancel)
+        {
+            await stop.CancelAsync();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending);
+        }
+        else
+            await db.Users.ExecuteUpdateAsync(s => s.SetProperty(x => x.IsAdministrator, false));
+        await transaction.CommitAsync();
+        if (!cancel)
+            Assert.Equal(
+                CatalogLeaseResultCode.Denied,
+                (await pending.WaitAsync(TimeSpan.FromSeconds(10))).Code
+            );
+        EqualState(before, await ReadAsync());
+        Assert.Equal(
+            cancel ? 0 : 1,
+            await db.Audit.CountAsync(x => x.Action == "CatalogLease.ForceRelease")
+        );
+    }
+
+    [Theory]
+    [InlineData("anonymous")]
+    [InlineData("expired")]
+    [InlineData("stamp")]
+    [InlineData("disabled")]
+    [InlineData("deleted")]
+    [InlineData("demoted")]
+    [InlineData("manager")]
+    public async Task ForceReleaseChecksCurrentAdministratorAndSession(string refusal)
+    {
+        var admin = await SeedAsync();
+        await using var services = fixture.CreateServices();
+        var leases = services.GetRequiredService<ICatalogLeaseReservations>();
+        var reserved = await leases.ReserveAsync(admin);
+        AccessSession? actor = admin;
+        await using var scope = services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AccessDbContext>();
+        switch (refusal)
+        {
+            case "anonymous":
+                actor = null;
+                break;
+            case "expired":
+                actor = admin with { ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(-1) };
+                break;
+            case "stamp":
+                actor = admin with { SecurityStamp = "old" };
+                break;
+            case "disabled":
+                await db.Users.ExecuteUpdateAsync(s => s.SetProperty(x => x.IsEnabled, false));
+                break;
+            case "deleted":
+                await db.Users.ExecuteDeleteAsync();
+                break;
+            case "demoted":
+                await db.Users.ExecuteUpdateAsync(s =>
+                    s.SetProperty(x => x.IsAdministrator, false)
+                );
+                break;
+            case "manager":
+                actor = await EmployeeAsync(services, admin, Enum.GetValues<EmployeePermission>());
+                break;
+        }
+        var before = await ReadAsync();
+        Assert.Equal(
+            CatalogLeaseResultCode.Denied,
+            (await leases.ForceReleaseAsync(actor, reserved.State!.Generation)).Code
+        );
+        EqualState(before, await ReadAsync());
+        var audit = await db.Audit.SingleAsync(x => x.Action == "CatalogLease.ForceRelease");
+        Assert.Equal("Denied", audit.Result);
+        Assert.Equal(actor?.EmployeeId, audit.EmployeeId);
+    }
+
+    [Fact]
+    public async Task ForceReleaseInvalidatesOldTokenAndStaleCommandCannotReleaseNewGeneration()
+    {
+        var admin = await SeedAsync();
+        await using var services = fixture.CreateServices();
+        var employee = await EmployeeAsync(services, admin, EmployeePermission.Edit);
+        var leases = services.GetRequiredService<ICatalogLeaseReservations>();
+        var old = await leases.ReserveAsync(employee);
+        var released = await leases.ForceReleaseAsync(admin, old.State!.Generation);
+        Assert.Equal(CatalogLeaseResultCode.Released, released.Code);
+        Assert.Null(released.State!.EmployeeId);
+        Assert.Equal(old.State.Generation, released.State.Generation);
+        var next = await leases.ReserveAsync(admin);
+        Assert.True(next.Succeeded);
+        Assert.True(next.Token!.Generation > old.Token!.Generation);
+        Assert.Equal(
+            CatalogLeaseResultCode.LeaseLost,
+            (await leases.RenewAsync(employee, old.Token)).Code
+        );
+        Assert.Equal(
+            CatalogLeaseResultCode.LeaseLost,
+            (await leases.ReleaseAsync(employee, old.Token)).Code
+        );
+        var before = await ReadAsync();
+        Assert.Equal(
+            CatalogLeaseResultCode.LeaseLost,
+            (await leases.ForceReleaseAsync(admin, old.State.Generation)).Code
+        );
+        EqualState(before, await ReadAsync());
+        await using var scope = services.CreateAsyncScope();
+        var audit = await scope
+            .ServiceProvider.GetRequiredService<AccessDbContext>()
+            .Audit.SingleAsync(x =>
+                x.Action == "CatalogLease.ForceRelease" && x.Result == "Released"
+            );
+        Assert.Equal(admin.EmployeeId, audit.EmployeeId);
+        Assert.Equal(old.Token.ReservationId, audit.ObjectId);
+    }
+
+    [Fact]
+    public async Task ConcurrentForceCommandsReleaseOnlyOnceAndDoNotRegressGeneration()
+    {
+        var admin = await SeedAsync();
+        await using var services = fixture.CreateServices();
+        var leases = services.GetRequiredService<ICatalogLeaseReservations>();
+        var old = await leases.ReserveAsync(admin);
+        var results = await Task.WhenAll(
+            Enumerable
+                .Range(0, 8)
+                .Select(_ => leases.ForceReleaseAsync(admin, old.State!.Generation))
+        );
+        Assert.Single(results, x => x.Code == CatalogLeaseResultCode.Released);
+        Assert.Equal(7, results.Count(x => x.Code == CatalogLeaseResultCode.LeaseLost));
+        Assert.Equal(old.State!.Generation, (await ReadAsync()).Generation);
+    }
+
+    [Fact]
+    public async Task PageClientRenewsInPostgreSqlThenStopsAfterCurrentPermissionIsRevoked()
+    {
+        var admin = await SeedAsync();
+        await using var services = fixture.CreateServices();
+        var employee = await EmployeeAsync(services, admin, EmployeePermission.Edit);
+        using var updates = new SemaphoreSlim(0);
+        await using var client = new TypoErp.Web.Catalog.CatalogLeaseClient(
+            services.GetRequiredService<ICatalogLeaseReservations>(),
+            () => Task.FromResult<AccessSession?>(employee),
+            TimeSpan.FromMilliseconds(50),
+            Microsoft
+                .Extensions
+                .Logging
+                .Abstractions
+                .NullLogger<TypoErp.Web.Catalog.CatalogLeaseClient>
+                .Instance,
+            () =>
+            {
+                updates.Release();
+                return Task.CompletedTask;
+            }
+        );
+        await client.ReserveAsync();
+        Assert.NotNull(client.Token);
+        var reservation = client.Token;
+        Assert.True(await updates.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.Equal(reservation, client.Token);
+        await using var scope = services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AccessDbContext>();
+        Assert.True(
+            await db.Audit.AnyAsync(x => x.Action == "CatalogLease.Renew" && x.Result == "Renewed")
+        );
+        await db.UserClaims.Where(x => x.UserId == employee.EmployeeId).ExecuteDeleteAsync();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        while (client.Message != new CatalogLeaseResult(CatalogLeaseResultCode.Denied).Message)
+            await updates.WaitAsync(deadline.Token);
+        Assert.Contains("Нет доступа", client.Message);
+        var denied = await db.Audit.CountAsync(x =>
+            x.Action == "CatalogLease.Renew" && x.Result == "Denied"
+        );
+        Assert.Equal(1, denied);
+        await Task.Delay(150);
+        Assert.Equal(
+            denied,
+            await db.Audit.CountAsync(x => x.Action == "CatalogLease.Renew" && x.Result == "Denied")
+        );
+        // Losing a modifying permission does not permit takeover before the persisted TTL.
+        Assert.Equal(
+            CatalogLeaseResultCode.Busy,
+            (
+                await services.GetRequiredService<ICatalogLeaseReservations>().ReserveAsync(admin)
+            ).Code
+        );
+        Assert.Equal(reservation, client.Token);
+        await client.ReleaseAsync();
+        Assert.Null(client.Token);
+        Assert.True(
+            await db.Audit.AnyAsync(x =>
+                x.Action == "CatalogLease.Release" && x.Result == "Released"
+            )
+        );
     }
 
     private static void EqualState(
@@ -363,6 +591,7 @@ public sealed class CatalogLeaseReservationTests(AccessDatabaseFixture fixture)
     [InlineData("Reserve")]
     [InlineData("Renew")]
     [InlineData("Release")]
+    [InlineData("ForceRelease")]
     public async Task AuditFailureRollsBackReservationMutation(string action)
     {
         var admin = await SeedAsync();
@@ -380,6 +609,7 @@ public sealed class CatalogLeaseReservationTests(AccessDatabaseFixture fixture)
             {
                 "Reserve" => leases.ReserveAsync(admin),
                 "Renew" => leases.RenewAsync(admin, token!),
+                "ForceRelease" => leases.ForceReleaseAsync(admin, token!.Generation),
                 _ => leases.ReleaseAsync(admin, token!),
             }
         );

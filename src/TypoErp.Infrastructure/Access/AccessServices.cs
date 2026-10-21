@@ -42,7 +42,14 @@ public static class AccessServices
                 "Проверьте EditingLease: время аренды и интервал продления должны быть положительными; время аренды должно быть больше интервала."
             )
             .ValidateOnStart();
-        services.AddSingleton<ICatalogLeaseReservations, CatalogLeaseReservations>();
+        services.AddSingleton<CatalogLeaseReservations>();
+        services.AddSingleton<CatalogOperationCoordinator>();
+        services.AddSingleton<ICatalogLeaseReservations>(provider =>
+            provider.GetRequiredService<CatalogOperationCoordinator>()
+        );
+        services.AddSingleton<ICatalogOperations>(provider =>
+            provider.GetRequiredService<CatalogOperationCoordinator>()
+        );
         return services;
     }
 }

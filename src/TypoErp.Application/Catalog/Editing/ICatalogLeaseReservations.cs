@@ -20,6 +20,7 @@ public enum CatalogLeaseResultCode
     Denied,
     Busy,
     LeaseLost,
+    StateRead,
 }
 
 public sealed record CatalogLeaseResult(
@@ -30,13 +31,15 @@ public sealed record CatalogLeaseResult(
 {
     public bool Succeeded =>
         Code
-            is CatalogLeaseResultCode.Reserved
+            is CatalogLeaseResultCode.StateRead
+                or CatalogLeaseResultCode.Reserved
                 or CatalogLeaseResultCode.Renewed
                 or CatalogLeaseResultCode.Released;
 
     public string Message =>
         Code switch
         {
+            CatalogLeaseResultCode.StateRead => "Состояние аренды обновлено.",
             CatalogLeaseResultCode.Reserved =>
                 "Аренда зарезервирована. Редактирование требует успешной синхронизации.",
             CatalogLeaseResultCode.Renewed => "Резервирование аренды продлено.",
@@ -48,9 +51,15 @@ public sealed record CatalogLeaseResult(
 }
 
 // Server-side reservation only. A token is not permission to write files or catalog metadata.
-// Activation after synchronization and safe coordination of writers belong to T007/T008.
+// All operations share the server coordinator. Synchronization is supplied by T008.
 public interface ICatalogLeaseReservations
 {
+    // Snapshot only: never grants ownership or readiness to write.
+    Task<CatalogLeaseResult> GetStateAsync(
+        AccessSession? session,
+        CancellationToken cancellationToken = default
+    );
+
     Task<CatalogLeaseResult> ReserveAsync(
         AccessSession? session,
         CancellationToken cancellationToken = default
@@ -65,6 +74,13 @@ public interface ICatalogLeaseReservations
     Task<CatalogLeaseResult> ReleaseAsync(
         AccessSession? session,
         CatalogLeaseToken token,
+        CancellationToken cancellationToken = default
+    );
+
+    // Cancels the matching server operation and waits for completion before releasing.
+    Task<CatalogLeaseResult> ForceReleaseAsync(
+        AccessSession? session,
+        long expectedGeneration,
         CancellationToken cancellationToken = default
     );
 }

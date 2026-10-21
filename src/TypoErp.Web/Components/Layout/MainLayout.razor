@@ -11,6 +11,7 @@
         <AuthorizeView>
             <Authorized Context="auth">
                 <MudLink Href="/" Class="mr-4">Каталог</MudLink>
+                <MudLink Href="/catalog/lease" Class="mr-4">Аренда каталога</MudLink>
                 <MudLink Href="/employees" Class="mr-4">Сотрудники</MudLink>
                 <MudText Class="mr-4">@auth.User.Identity?.Name</MudText>
                 <form method="post" action="/account/logout">

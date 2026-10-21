@@ -13,6 +13,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using TypoErp.Application.Access;
+using TypoErp.Application.Catalog.Editing;
 using TypoErp.Infrastructure.Access;
 using TypoErp.Web.Access;
 
@@ -711,6 +712,124 @@ public sealed class EmployeeAuthenticationTests(AccessDatabaseFixture fixture)
         Assert.False(
             (await authorization.AuthorizeAsync(principal, null, "ManageEmployees")).Succeeded
         );
+    }
+
+    [Fact]
+    public async Task LeasePageRequiresSignInButNotViewAndSsrDoesNotReserve()
+    {
+        await ResetAndSeedAsync();
+        await using var factory = CreateFactory();
+        using var client = CreateClient(factory);
+        using var anonymous = await client.GetAsync("/catalog/lease");
+        Assert.Equal(HttpStatusCode.Redirect, anonymous.StatusCode);
+        Assert.Contains("/account/login", anonymous.Headers.Location!.ToString());
+        using var signIn = await SignInAsync(client, await TokenAsync(client, "/account/login"));
+        Assert.Equal(HttpStatusCode.Redirect, signIn.StatusCode);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AccessDbContext>();
+        await db.Users.ExecuteUpdateAsync(s => s.SetProperty(x => x.IsAdministrator, false));
+        var before = await db.Audit.CountAsync(x => x.Action.StartsWith("CatalogLease."));
+        var html = WebUtility.HtmlDecode(await client.GetStringAsync("/catalog/lease"));
+        Assert.Contains("Зарезервировать аренду", html);
+        Assert.Contains("Освободить аренду", html);
+        Assert.Contains("не разрешает редактирование", html);
+        Assert.Contains("href=\"/catalog/lease\"", html);
+        Assert.Equal(
+            before,
+            await db.Audit.CountAsync(x =>
+                x.Action.StartsWith("CatalogLease.") && x.Action != "CatalogLease.Read"
+            )
+        );
+        Assert.Contains("Обновить состояние аренды", html);
+        Assert.DoesNotContain("Принудительно освободить резервирование", html);
+        await db.Users.ExecuteUpdateAsync(s => s.SetProperty(x => x.IsEnabled, false));
+        using var disabled = await client.GetAsync("/catalog/lease");
+        Assert.Equal(HttpStatusCode.Redirect, disabled.StatusCode);
+        Assert.Contains("/account/login", disabled.Headers.Location!.ToString());
+    }
+
+    [Fact]
+    public async Task LeasePageShowsEnabledForceWhileAnotherEmployeesOperationIsRunning()
+    {
+        await ResetAndSeedAsync();
+        await using var factory = CreateFactory();
+        using var client = CreateClient(factory);
+        using var signIn = await SignInAsync(client, await TokenAsync(client, "/account/login"));
+        await using var scope = factory.Services.CreateAsyncScope();
+        var auth = scope.ServiceProvider.GetRequiredService<IEmployeeAuthentication>();
+        var login = (await auth.AuthenticateAsync("Администратор", Password))!;
+        var admin = new AccessSession(
+            login.EmployeeId,
+            login.SecurityStamp,
+            DateTimeOffset.UtcNow.AddHours(1)
+        );
+        var management = scope.ServiceProvider.GetRequiredService<IEmployeeManagement>();
+        Assert.True(
+            (
+                await management.CreateAsync(
+                    admin,
+                    new("Писатель", true, [EmployeePermission.Edit], Password)
+                )
+            ).Succeeded
+        );
+        var employeeLogin = (await auth.AuthenticateAsync("Писатель", Password))!;
+        var employee = new AccessSession(
+            employeeLogin.EmployeeId,
+            employeeLogin.SecurityStamp,
+            admin.ExpiresAt
+        );
+        var leases = factory.Services.GetRequiredService<ICatalogLeaseReservations>();
+        var operations = factory.Services.GetRequiredService<ICatalogOperations>();
+        // Other tests may leave a reservation in this shared test database.
+        var previous = await leases.GetStateAsync(admin);
+        if (previous.State is { EmployeeId: not null } held)
+            Assert.Equal(
+                CatalogLeaseResultCode.Released,
+                (await leases.ForceReleaseAsync(admin, held.Generation)).Code
+            );
+        var token = (await leases.ReserveAsync(employee)).Token;
+        Assert.NotNull(token);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var running = operations.SynchronizeAsync(
+            employee,
+            token,
+            async _ =>
+            {
+                entered.SetResult();
+                await finish.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            }
+        );
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        try
+        {
+            var html = WebUtility.HtmlDecode(
+                await client.GetStringAsync("/catalog/lease").WaitAsync(TimeSpan.FromSeconds(3))
+            );
+            Assert.False(running.IsCompleted);
+            Assert.Contains(employee.EmployeeId.ToString(), html);
+            Assert.Contains("Обновить состояние аренды", html);
+            var controls = Regex.Match(html, @"<fieldset[^>]*>([\s\S]*?)</fieldset>");
+            Assert.True(controls.Success);
+            Assert.DoesNotContain("disabled", controls.Value.Split('>')[0]);
+            var forceControl = Regex.Match(
+                controls.Value,
+                @"<button type=""button""[^>]*>Принудительно освободить резервирование"
+            );
+            Assert.True(forceControl.Success);
+            Assert.DoesNotContain("disabled", forceControl.Value);
+            var row = await scope
+                .ServiceProvider.GetRequiredService<AccessDbContext>()
+                .CatalogLeaseReservations.AsNoTracking()
+                .SingleAsync();
+            Assert.Equal(token.ReservationId, row.ReservationId);
+        }
+        finally
+        {
+            finish.TrySetResult();
+            await running;
+            await leases.ReleaseAsync(employee, token);
+        }
     }
 
     private sealed class TestAuthenticationStateProvider(

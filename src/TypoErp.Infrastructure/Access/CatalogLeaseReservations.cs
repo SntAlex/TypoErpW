@@ -12,6 +12,17 @@ internal sealed class CatalogLeaseReservations(
     IOptions<CatalogLeaseOptions> options
 ) : ICatalogLeaseReservations
 {
+    public Task<CatalogLeaseResult> GetStateAsync(
+        AccessSession? session,
+        CancellationToken cancellationToken = default
+    ) => ExecuteAsync(session, "Read", null, cancellationToken);
+
+    // A busy coordinator must not enqueue a reservation behind physical I/O.
+    internal Task<CatalogLeaseResult> BusyAsync(
+        AccessSession? session,
+        CancellationToken cancellationToken
+    ) => ExecuteAsync(session, "Busy", null, cancellationToken);
+
     public Task<CatalogLeaseResult> ReserveAsync(
         AccessSession? session,
         CancellationToken cancellationToken = default
@@ -29,11 +40,18 @@ internal sealed class CatalogLeaseReservations(
         CancellationToken cancellationToken = default
     ) => ExecuteAsync(session, "Release", token, cancellationToken);
 
+    public Task<CatalogLeaseResult> ForceReleaseAsync(
+        AccessSession? session,
+        long expectedGeneration,
+        CancellationToken cancellationToken = default
+    ) => ExecuteAsync(session, "ForceRelease", null, cancellationToken, expectedGeneration);
+
     private async Task<CatalogLeaseResult> ExecuteAsync(
         AccessSession? session,
         string action,
         CatalogLeaseToken? token,
-        CancellationToken cancellationToken
+        CancellationToken cancellationToken,
+        long? expectedGeneration = null
     )
     {
         var timeout = options.Value.LeaseTimeoutSeconds;
@@ -48,7 +66,18 @@ internal sealed class CatalogLeaseReservations(
         var allowed = false;
         if (session is not null)
         {
-            if (action == "Release")
+            if (action is "ForceRelease" or "Read")
+                allowed = await db
+                    .Users.AsNoTracking()
+                    .AnyAsync(
+                        x =>
+                            x.Id == session.EmployeeId
+                            && x.IsEnabled
+                            && x.SecurityStamp == session.SecurityStamp
+                            && x.IsAdministrator,
+                        cancellationToken
+                    );
+            else if (action == "Release")
                 allowed = await scope
                     .ServiceProvider.GetRequiredService<IEmployeeAuthentication>()
                     .IsSessionValidAsync(
@@ -56,7 +85,7 @@ internal sealed class CatalogLeaseReservations(
                         session.SecurityStamp,
                         cancellationToken
                     );
-            else
+            if (!allowed && action is not ("ForceRelease" or "Release"))
                 foreach (
                     var permission in new[]
                     {
@@ -86,9 +115,15 @@ internal sealed class CatalogLeaseReservations(
             .SingleAsync(cancellationToken);
         allowed = allowed && session!.ExpiresAt > now;
 
+        var affectedReservationId = lease.ReservationId;
         CatalogLeaseResult result;
         if (!allowed)
             result = new(CatalogLeaseResultCode.Denied);
+        else if (action is "Read" or "Busy")
+            result = new(
+                action == "Read" ? CatalogLeaseResultCode.StateRead : CatalogLeaseResultCode.Busy,
+                State: State(lease)
+            );
         else if (action == "Reserve")
         {
             if (lease.EmployeeId is not null && lease.ExpiresAt > now)
@@ -105,6 +140,17 @@ internal sealed class CatalogLeaseReservations(
                     new(session.EmployeeId, lease.ReservationId.Value, lease.Generation),
                     State(lease)
                 );
+            }
+        }
+        else if (action == "ForceRelease")
+        {
+            if (lease.EmployeeId is null || lease.Generation != expectedGeneration)
+                result = new(CatalogLeaseResultCode.LeaseLost, State: State(lease));
+            else
+            {
+                lease.EmployeeId = lease.ReservationId = null;
+                lease.AcquiredAt = lease.HeartbeatAt = lease.ExpiresAt = null;
+                result = new(CatalogLeaseResultCode.Released, State: State(lease));
             }
         }
         else if (
@@ -133,7 +179,16 @@ internal sealed class CatalogLeaseReservations(
             new()
             {
                 EmployeeId = session?.EmployeeId,
-                ObjectId = result.Token?.ReservationId ?? token?.ReservationId,
+                ObjectId =
+                    result.Token?.ReservationId
+                    ?? token?.ReservationId
+                    ?? (
+                        action == "ForceRelease"
+                        && allowed
+                        && lease.Generation == expectedGeneration
+                            ? affectedReservationId
+                            : null
+                    ),
                 Action = $"CatalogLease.{action}",
                 Result = result.Code.ToString(),
                 OccurredAt = now,
