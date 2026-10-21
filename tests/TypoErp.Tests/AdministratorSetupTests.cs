@@ -11,7 +11,10 @@ namespace TypoErp.Tests;
 
 public sealed class AccessDatabaseFixture : IAsyncLifetime
 {
-    public ServiceProvider CreateServices(SaveChangesInterceptor? interceptor = null)
+    public ServiceProvider CreateServices(
+        SaveChangesInterceptor? interceptor = null,
+        Action<CatalogLeaseOptions>? configureLease = null
+    )
     {
         var settings = TestDatabase.Validate(
             Environment.GetEnvironmentVariable("ConnectionStrings__TestDatabase")
@@ -19,6 +22,8 @@ public sealed class AccessDatabaseFixture : IAsyncLifetime
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddAccess(settings.ConnectionString);
+        if (configureLease is not null)
+            services.Configure(configureLease);
         if (interceptor is not null)
             services.ConfigureDbContext<AccessDbContext>(options =>
                 options.AddInterceptors(interceptor)
@@ -41,7 +46,7 @@ public sealed class AccessDatabaseFixture : IAsyncLifetime
         command.CommandText = "SELECT to_regclass('access.\"AspNetUsers\"') IS NULL";
         Assert.Equal(true, await command.ExecuteScalarAsync());
         await db.Database.MigrateAsync();
-        Assert.Single(await db.Database.GetAppliedMigrationsAsync());
+        Assert.Equal(2, (await db.Database.GetAppliedMigrationsAsync()).Count());
         Assert.Empty(await db.Database.GetPendingMigrationsAsync());
     }
 

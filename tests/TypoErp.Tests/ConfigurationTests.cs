@@ -92,6 +92,9 @@ public sealed class ConfigurationTests
     [InlineData("Storage:Root", "relative")]
     [InlineData("Storage:CatalogDirectory", "../catalog")]
     [InlineData("Storage:ControlDirectory", "catalog")]
+    [InlineData("EditingLease:LeaseTimeoutSeconds", "0")]
+    [InlineData("EditingLease:HeartbeatIntervalSeconds", "0")]
+    [InlineData("EditingLease:HeartbeatIntervalSeconds", "300")]
     public void InvalidConfigurationStopsStartupWithoutExposingValues(string key, string value)
     {
         using var factory = CreateFactory(key, value);

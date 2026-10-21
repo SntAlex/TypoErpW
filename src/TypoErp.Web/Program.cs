@@ -57,6 +57,7 @@ builder.Services.AddDbContextFactory<CatalogDbContext>(
 builder.Services.AddAccess(services =>
     services.GetRequiredService<IOptions<DatabaseOptions>>().Value.App
 );
+builder.Services.AddOptions<CatalogLeaseOptions>().BindConfiguration("EditingLease");
 if (setupMode)
 {
     // This explicit mode never starts HTTP or applies migrations.

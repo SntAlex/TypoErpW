@@ -187,6 +187,48 @@ namespace TypoErp.Infrastructure.Access.Migrations
                     b.ToTable("Audit", "access");
                 });
 
+            modelBuilder.Entity("TypoErp.Infrastructure.Access.CatalogLeaseReservationRecord", b =>
+                {
+                    b.Property<int>("Id")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTimeOffset?>("AcquiredAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("EmployeeId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("ExpiresAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<long>("Generation")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateTimeOffset?>("HeartbeatAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("ReservationId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("CatalogLeaseReservations", "access", t =>
+                        {
+                            t.HasCheckConstraint("CK_CatalogLease_Generation", "\"Generation\" >= 0");
+
+                            t.HasCheckConstraint("CK_CatalogLease_Singleton", "\"Id\" = 1");
+
+                            t.HasCheckConstraint("CK_CatalogLease_State", "(\"EmployeeId\" IS NULL AND \"ReservationId\" IS NULL AND \"AcquiredAt\" IS NULL AND \"HeartbeatAt\" IS NULL AND \"ExpiresAt\" IS NULL) OR (\"EmployeeId\" IS NOT NULL AND \"ReservationId\" IS NOT NULL AND \"AcquiredAt\" IS NOT NULL AND \"HeartbeatAt\" IS NOT NULL AND \"ExpiresAt\" IS NOT NULL AND \"Generation\" > 0 AND \"AcquiredAt\" <= \"HeartbeatAt\" AND \"HeartbeatAt\" < \"ExpiresAt\")");
+                        });
+
+                    b.HasData(
+                        new
+                        {
+                            Id = 1,
+                            Generation = 0L
+                        });
+                });
+
             modelBuilder.Entity("TypoErp.Infrastructure.Access.Employee", b =>
                 {
                     b.Property<Guid>("Id")

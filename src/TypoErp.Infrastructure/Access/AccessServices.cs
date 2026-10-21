@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using TypoErp.Application.Access;
+using TypoErp.Application.Catalog.Editing;
 
 namespace TypoErp.Infrastructure.Access;
 
@@ -34,6 +35,14 @@ public static class AccessServices
         services.AddScoped<IEmployeeAuthentication, EmployeeAuthentication>();
         services.AddSingleton<IEmployeeAccess, EmployeeAccess>();
         services.AddSingleton<IEmployeeManagement, EmployeeManagement>();
+        services
+            .AddOptions<CatalogLeaseOptions>()
+            .Validate(
+                options => options.IsValid(),
+                "Проверьте EditingLease: время аренды и интервал продления должны быть положительными; время аренды должно быть больше интервала."
+            )
+            .ValidateOnStart();
+        services.AddSingleton<ICatalogLeaseReservations, CatalogLeaseReservations>();
         return services;
     }
 }
