@@ -1,12 +1,21 @@
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Components.Authorization;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.DataProtection.KeyManagement;
+using Microsoft.AspNetCore.DataProtection.Repositories;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using MudBlazor.Services;
+using TypoErp.Application.Access;
 using TypoErp.Application.Storage;
 using TypoErp.Infrastructure;
 using TypoErp.Infrastructure.Access;
 using TypoErp.Infrastructure.Catalog;
 using TypoErp.Infrastructure.Storage;
 using TypoErp.Web;
+using TypoErp.Web.Access;
 using TypoErp.Web.Components;
 using TypoErp.Web.Configuration;
 
@@ -45,7 +54,9 @@ builder.Services.AddDbContextFactory<CatalogDbContext>(
     (services, options) =>
         options.UseNpgsql(services.GetRequiredService<IOptions<DatabaseOptions>>().Value.App)
 );
-builder.Services.AddAccess(builder.Configuration.GetConnectionString("App") ?? "");
+builder.Services.AddAccess(services =>
+    services.GetRequiredService<IOptions<DatabaseOptions>>().Value.App
+);
 if (setupMode)
 {
     // This explicit mode never starts HTTP or applies migrations.
@@ -55,6 +66,65 @@ if (setupMode)
 }
 
 builder.Services.AddRazorComponents().AddInteractiveServerComponents();
+builder.Services.AddCascadingAuthenticationState();
+builder.Services.AddScoped<AuthenticationStateProvider, EmployeeAuthenticationStateProvider>();
+builder.Services.AddAuthorization(options =>
+{
+    foreach (var permission in Enum.GetValues<EmployeePermission>())
+        options.AddPolicy(
+            permission.ToString(),
+            policy =>
+                policy
+                    .RequireAuthenticatedUser()
+                    .AddRequirements(new EmployeePermissionRequirement(permission))
+        );
+});
+builder.Services.AddSingleton<IAuthorizationHandler, EmployeePermissionHandler>();
+builder
+    .Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
+    .AddCookie(options =>
+    {
+        options.Cookie.Name = "TypoErp.Session";
+        options.Cookie.HttpOnly = true;
+        options.Cookie.SameSite = SameSiteMode.Lax;
+        options.Cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
+        options.LoginPath = "/account/login";
+        options.AccessDeniedPath = "/account/denied";
+        options.SlidingExpiration = false;
+        options.Events.OnValidatePrincipal = async context =>
+        {
+            if (
+                !await SessionPrincipal.IsValidAsync(
+                    context.Principal!,
+                    context.HttpContext.RequestServices.GetRequiredService<IEmployeeAuthentication>(),
+                    context.HttpContext.RequestAborted
+                )
+            )
+            {
+                context.RejectPrincipal();
+                await context.HttpContext.SignOutAsync(
+                    CookieAuthenticationDefaults.AuthenticationScheme
+                );
+            }
+        };
+    });
+builder.Services.AddDataProtection().SetApplicationName("TypoErp");
+builder
+    .Services.AddOptions<KeyManagementOptions>()
+    .Configure<IConfiguration, ILoggerFactory>(
+        (options, configuration, loggerFactory) =>
+            options.XmlRepository = new FileSystemXmlRepository(
+                new DirectoryInfo(
+                    configuration["DataProtection:KeysDirectory"]
+                        ?? Path.Combine(
+                            builder.Environment.ContentRootPath,
+                            ".dev",
+                            "data-protection"
+                        )
+                ),
+                loggerFactory
+            )
+    );
 builder.Services.AddMudServices();
 builder.Services.AddHealthChecks();
 builder.Services.AddSingleton<IStorage>(_ => new FakeStorage());
@@ -62,7 +132,10 @@ builder.Services.AddSingleton<IStorage>(_ => new FakeStorage());
 var app = builder.Build();
 app.UseExceptionHandler("/Error", createScopeForErrors: true);
 app.UseStatusCodePagesWithReExecute("/not-found", createScopeForStatusCodePages: true);
+app.UseAuthentication();
+app.UseAuthorization();
 app.UseAntiforgery();
+app.MapAccountEndpoints();
 app.MapHealthChecks("/health");
 app.MapStaticAssets();
 app.MapRazorComponents<App>().AddInteractiveServerRenderMode();

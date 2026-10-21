@@ -26,7 +26,7 @@ public sealed class ConfigurationTests
     }
 
     [Fact]
-    public async Task HomeAndHealthAreAvailable()
+    public async Task LoginAndHealthAreAvailableAndHomeRequiresAuthentication()
     {
         await using var factory = CreateFactory();
         using var client = factory.CreateClient();
@@ -35,11 +35,18 @@ public sealed class ConfigurationTests
         Assert.Same(storage, factory.Services.GetRequiredService<IStorage>());
         var home = await client.GetStringAsync("/");
         Assert.Contains("lang=\"ru\"", home);
-        Assert.Contains("Каталог товаров", System.Net.WebUtility.HtmlDecode(home));
-        Assert.Contains("mud-typography", home);
+        Assert.Contains("Вход в TypoErp", System.Net.WebUtility.HtmlDecode(home));
+        Assert.Contains("name=\"__RequestVerificationToken\"", home);
         Assert.Contains("MudBlazor.min.js", home);
         Assert.Contains("blazor.web.js", home);
-        Assert.Contains("\"type\":\"server\"", home);
+        Assert.DoesNotContain("\"type\":\"server\"", home);
+        using var noRedirect = factory.CreateClient(new() { AllowAutoRedirect = false });
+        using var protectedHome = await noRedirect.GetAsync("/");
+        Assert.Equal(System.Net.HttpStatusCode.Redirect, protectedHome.StatusCode);
+        Assert.StartsWith(
+            "http://localhost/account/login",
+            protectedHome.Headers.Location!.ToString()
+        );
         Assert.Equal("Healthy", await client.GetStringAsync("/health"));
         using var missing = await client.GetAsync("/missing");
         Assert.Equal(System.Net.HttpStatusCode.NotFound, missing.StatusCode);

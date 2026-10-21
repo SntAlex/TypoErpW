@@ -1,4 +1,5 @@
 @page "/"
+@attribute [Authorize(Policy = nameof(TypoErp.Application.Access.EmployeePermission.View))]
 
 <PageTitle>Каталог товаров — TypoErp</PageTitle>
 <MudText Typo="Typo.h1">Каталог товаров</MudText>

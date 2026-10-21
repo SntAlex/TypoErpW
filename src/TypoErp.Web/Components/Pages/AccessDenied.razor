@@ -1,0 +1,16 @@
+@page "/account/denied"
+@attribute [ExcludeFromInteractiveRouting]
+@layout AccountLayout
+
+<PageTitle>Доступ запрещён — TypoErp</PageTitle>
+<MudText Typo="Typo.h1">Доступ запрещён</MudText>
+<MudText>У вас нет права на это действие. Обратитесь к администратору.</MudText>
+<p><a href="/">Каталог</a> · <a href="/employees">Сотрудники</a></p>
+<AuthorizeView>
+    <Authorized>
+        <form method="post" action="/account/logout">
+            <AntiforgeryToken />
+            <button type="submit">Выйти</button>
+        </form>
+    </Authorized>
+</AuthorizeView>

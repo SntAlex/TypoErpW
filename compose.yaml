@@ -52,6 +52,7 @@ services:
       <<: *dotnet-env
       TypoErpBuildContext: web
       ASPNETCORE_ENVIRONMENT: Development
+      DataProtection__KeysDirectory: /workspace/.dev/data-protection/web
       ConnectionStrings__App: "Host=db;Database=typoerp_dev;Username=typoerp;Password=${POSTGRES_PASSWORD:?Set .env}"
       Storage__Provider: Fake
       Storage__Root: /storage

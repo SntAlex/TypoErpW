@@ -5,7 +5,21 @@
 <MudDialogProvider />
 <MudSnackbarProvider />
 <MudLayout>
-    <MudAppBar Elevation="1"><MudText Typo="Typo.h6">TypoErp</MudText></MudAppBar>
+    <MudAppBar Elevation="1">
+        <MudText Typo="Typo.h6">TypoErp</MudText>
+        <MudSpacer />
+        <AuthorizeView>
+            <Authorized Context="auth">
+                <MudLink Href="/" Class="mr-4">Каталог</MudLink>
+                <MudLink Href="/employees" Class="mr-4">Сотрудники</MudLink>
+                <MudText Class="mr-4">@auth.User.Identity?.Name</MudText>
+                <form method="post" action="/account/logout">
+                    <AntiforgeryToken />
+                    <button type="submit">Выйти</button>
+                </form>
+            </Authorized>
+        </AuthorizeView>
+    </MudAppBar>
     <MudMainContent>
         <MudContainer MaxWidth="MaxWidth.Large" Class="mt-8">@Body</MudContainer>
     </MudMainContent>

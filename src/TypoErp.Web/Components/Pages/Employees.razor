@@ -1,0 +1,68 @@
+@page "/employees"
+@attribute [Authorize(Policy = nameof(EmployeePermission.ManageEmployees))]
+@using TypoErp.Application.Access
+@using TypoErp.Web.Access
+@inject IEmployeeManagement EmployeesService
+@inject AuthenticationStateProvider AuthenticationState
+
+<PageTitle>Сотрудники — TypoErp</PageTitle>
+<MudText Typo="Typo.h4" GutterBottom="true">Сотрудники</MudText>
+@if (_errors.Count > 0)
+{
+    <div role="alert">@foreach (var error in _errors) { <p>@error</p> }</div>
+}
+@if (_message is not null)
+{
+    <p role="status">@_message</p>
+}
+<fieldset disabled="@_busy">
+    <button type="button" @onclick="NewEmployee">Создать сотрудника</button>
+    <button type="button" @onclick="ReloadAsync">Обновить список</button>
+    <table class="employees-table">
+        <thead><tr><th>Логин</th><th>Состояние</th><th>Права</th><th>Действия</th></tr></thead>
+        <tbody>
+            @foreach (var employee in _items)
+            {
+                <tr @key="employee.Id">
+                    <td>@employee.Login</td>
+                    <td>@(employee.IsEnabled ? "Включён" : "Отключён")</td>
+                    <td>@(employee.IsAdministrator ? "Администратор — все права" : string.Join(", ", employee.Permissions.Select(PermissionLabel)))</td>
+                    <td><button type="button" @onclick="() => Edit(employee)">Изменить</button></td>
+                </tr>
+            }
+        </tbody>
+    </table>
+    <button type="button" disabled="@(_page == 0)" @onclick="PreviousAsync">Назад</button>
+    <span>Страница @(_page + 1)</span>
+    <button type="button" disabled="@(!_hasMore)" @onclick="NextAsync">Далее</button>
+    @if (_editing)
+    {
+        <h2>@(_selected is null ? "Новый сотрудник" : $"Изменение: {_selected.Login}")</h2>
+        <form @onsubmit="SaveAsync" @onsubmit:preventDefault>
+            <p><label>Логин <input @bind="_login" required maxlength="256" autocomplete="off" /></label></p>
+            <p><label>@(_selected is null ? "Пароль" : "Новый пароль (пусто — сохранить текущий)")
+                <input type="password" @bind="_password" autocomplete="new-password" required="@(_selected is null)" /></label></p>
+            <p><label><input type="checkbox" @bind="_enabled" /> Включён</label></p>
+            <fieldset>
+                <legend>Права по действиям</legend>
+                @if (_selected?.IsAdministrator == true)
+                {
+                    <p>Администратор имеет все права независимо от выбранных флажков.</p>
+                }
+                @foreach (var permission in Enum.GetValues<EmployeePermission>())
+                {
+                    <label class="employee-permission"><input type="checkbox" checked="@_permissions.Contains(permission)"
+                        @onchange="e => SetPermission(permission, e.Value is true)" /> @PermissionLabel(permission)</label>
+                }
+            </fieldset>
+            <button type="submit">Сохранить</button>
+            <button type="button" @onclick="CloseEditor">Отмена</button>
+        </form>
+        @if (_selected is not null)
+        {
+            <p><label><input type="checkbox" @bind="_confirmDelete" /> Подтверждаю удаление сотрудника «@_selected.Login»</label></p>
+            <button type="button" disabled="@(!_confirmDelete)" @onclick="DeleteAsync">Удалить сотрудника</button>
+        }
+    }
+</fieldset>
+

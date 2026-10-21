@@ -49,6 +49,7 @@ public sealed class AccessDatabaseFixture : IAsyncLifetime
 }
 
 [Trait("Category", "Integration")]
+[Collection("AccessDatabase")]
 public sealed class AdministratorSetupTests(AccessDatabaseFixture fixture)
     : IClassFixture<AccessDatabaseFixture>
 {

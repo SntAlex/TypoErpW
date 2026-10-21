@@ -1,0 +1,26 @@
+@page "/account/login"
+@attribute [ExcludeFromInteractiveRouting]
+@layout AccountLayout
+
+<PageTitle>Вход — TypoErp</PageTitle>
+<h1>Вход в TypoErp</h1>
+@if (Error is not null)
+{
+    <p role="alert">Не удалось войти. Проверьте логин и пароль.</p>
+}
+<form method="post" action="/account/sign-in">
+    <AntiforgeryToken />
+    <p>
+        <label for="login">Логин</label><br />
+        <input id="login" name="login" autocomplete="username" required maxlength="256" />
+    </p>
+    <p>
+        <label for="password">Пароль</label><br />
+        <input id="password" name="password" type="password" autocomplete="current-password" required />
+    </p>
+    <button type="submit">Войти</button>
+</form>
+
+@code {
+    [SupplyParameterFromQuery(Name = "error")] public string? Error { get; set; }
+}

@@ -369,7 +369,8 @@ Razor, JS и CSS вне его области. Применяются станд
 - Web имеет явный режим `--create-admin` со скрытым интерактивным вводом;
   HTTP и автоматические миграции/создание сотрудников в этом режиме отсутствуют.
 - Аудит сохраняет идентификаторы без FK, чтобы пережить удаление сотрудника.
-- Вход/выход, серверные policies, UI сотрудников и сохранение Data Protection keys — T006.
+- Вход/выход и сохранение Data Protection keys реализованы в T031;
+  серверные policies реализованы в T032; управление сотрудниками — T006.
   Подробности и последствия: [ADR-004](decisions/ADR-004.md).
 
 - После T029 bootstrap проверяет длину `UserManager.NormalizeName(login)` до
@@ -379,3 +380,49 @@ Razor, JS и CSS вне его области. Применяются станд
 - После T030 только вызов `UserManager.NormalizeName(login)` защищён обработкой
   `ArgumentException`: неподдерживаемый Unicode даёт русский InvalidInput с аудитом
   в текущей транзакции. Ошибки БД/аудита не подавляются; Identity и схема не менялись.
+
+## HTTP-вход и сессии после T031
+
+- IEmployeeAuthentication — Application-контракт; Identity/аудит реализованы в
+  Infrastructure. AccessDbContext короткий, circuit хранит только principal.
+- GET /account/login — статический SSR, POST /account/sign-in и /account/logout —
+  HTTP cookie/antiforgery. Главная требует входа; /health остаётся публичным.
+- Cookie проверяется по БД на каждом HTTP-запросе; circuit — каждые 30 секунд
+  в отдельном scope с проверкой срока, IsEnabled и security stamp.
+- Постоянный key ring в bind-mount .dev/data-protection/web; настройки Access/ключей
+  разрешаются через DI/options из окончательной конфигурации.
+- Серверные права по действиям реализованы в T032; каждая будущая бизнес-операция
+  вызывает проверку сама. Перепроверка circuit не заменяет её. Сессии/границы/последствия — [ADR-005](decisions/ADR-005.md).
+- После T033 страница `/account/denied`, как и вход, исключена из интерактивной
+  маршрутизации (`ExcludeFromInteractiveRouting`) и использует статический SSR.
+  Её русская POST-форма с AntiforgeryToken доступна любому аутентифицированному
+  сотруднику через AuthorizeView без business policy, включая отсутствие/отзыв
+  View и ManageEmployees. Используется существующий endpoint выхода с аудитом;
+  F006 из REVIEW-022 исправлен, модель прав и схема БД не менялись.
+
+
+## Права по действиям после T032
+
+- Application: IEmployeeAccess/AccessSession/EmployeePermission, без EF/Identity.
+- Infrastructure: singleton с IServiceScopeFactory; новый короткий scope на вызов,
+  один запрос актуальных IsEnabled/stamp/IsAdministrator и Identity user claims.
+  Шесть независимых прав R002; администратор имеет все. Нет кеша прав в principal.
+- Claims: `typoerp:permission` со значениями EmployeePermission; существующая таблица
+  Identity, миграции не нужны. Назначение через IEmployeeManagement — T006.
+- Аудит проверки сохраняется до возврата результата; ошибки не подавляются.
+  Поля: сотрудник, Access.<действие>, объект/null, UTC-время, Allowed/Denied.
+- Web policies вызывают Application; главная требует View, русский отказ отделён
+  от входа. Для будущих операций policy не заменяет проверку в Application.
+- Границы и последствия: [ADR-006](decisions/ADR-006.md).
+
+## Управление сотрудниками после T006
+
+- Application: IEmployeeManagement, DTO без Identity/EF; список/создание/update/delete.
+- Infrastructure открывает короткий scope и транзакцию на вызов, проверяет актуальное
+  ManageEmployees после общей с bootstrap advisory lock. UserManager выполняет
+  операции логина/пароля; claims и успешный аудит атомарны с изменениями сотрудника.
+- Неуспешные промежуточные сохранения откатываются, затем фиксируется отказ.
+  Сбой аудита пробрасывается; ConcurrencyStamp защищает от устаревших форм.
+- Список — 50 записей из PostgreSQL; /employees — Interactive Server с серверной
+  policy и повторной проверкой в каждом Application-сценарии.
+- Решение и ограничения: [ADR-007](decisions/ADR-007.md). Миграции не требуются.

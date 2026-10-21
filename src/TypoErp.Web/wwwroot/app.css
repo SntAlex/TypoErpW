@@ -16,3 +16,11 @@ body {
 .blazor-error-boundary::after {
     content: "Произошла ошибка.";
 }
+
+.account { max-width: 26rem; margin: 4rem auto; padding: 1rem; }
+.account input { width: 100%; padding: 0.5rem; }
+.account button { padding: 0.5rem 1.5rem; }
+.account [role="alert"] { color: #b00020; }
+.employees-table { width: 100%; margin: 1rem 0; border-collapse: collapse; }
+.employees-table th, .employees-table td { padding: .5rem; text-align: left; border-bottom: 1px solid #ccc; }
+.employee-permission { display: block; margin: .3rem 0; }
