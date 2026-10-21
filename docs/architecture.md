@@ -371,3 +371,11 @@ Razor, JS и CSS вне его области. Применяются станд
 - Аудит сохраняет идентификаторы без FK, чтобы пережить удаление сотрудника.
 - Вход/выход, серверные policies, UI сотрудников и сохранение Data Protection keys — T006.
   Подробности и последствия: [ADR-004](decisions/ADR-004.md).
+
+- После T029 bootstrap проверяет длину `UserManager.NormalizeName(login)` до
+  `CreateAsync`: максимум 256 соответствует столбцу NormalizedUserName. Отказ
+  проходит через существующий InvalidInput/аудит; нормализация и схема не менялись.
+
+- После T030 только вызов `UserManager.NormalizeName(login)` защищён обработкой
+  `ArgumentException`: неподдерживаемый Unicode даёт русский InvalidInput с аудитом
+  в текущей транзакции. Ошибки БД/аудита не подавляются; Identity и схема не менялись.

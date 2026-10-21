@@ -131,6 +131,101 @@ public sealed class AdministratorSetupTests(AccessDatabaseFixture fixture)
     }
 
     [Theory]
+    [InlineData('\u0958', 128)]
+    [InlineData('a', 256)]
+    public async Task LoginWithNormalizedKeyAtStorageLimitCanCreateAdministrator(
+        char character,
+        int count
+    )
+    {
+        await using var services = fixture.CreateServices();
+        await ResetAsync(services);
+        var login = new string(character, count);
+        Assert.True((await CreateAsync(services, login)).Succeeded);
+        await using var scope = services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AccessDbContext>();
+        var employee = await db.Users.SingleAsync();
+        Assert.Equal(login, employee.UserName);
+        Assert.Equal(256, employee.NormalizedUserName!.Length);
+        Assert.Equal("Created", (await db.Audit.SingleAsync()).Result);
+    }
+
+    [Fact]
+    public async Task ExpandingNormalizedLoginIsRejectedWithAuditAndAllowsRetry()
+    {
+        await using var services = fixture.CreateServices();
+        await ResetAsync(services);
+        var login = new string('\u0958', 129);
+        var result = await CreateAsync(services, login);
+        Assert.False(result.Succeeded);
+        Assert.NotEmpty(result.Errors);
+        Assert.All(result.Errors, error => Assert.Matches("[а-яА-Я]", error));
+        await AssertRejectedAsync(services);
+        await using (var scope = services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AccessDbContext>();
+            var audit = await db.Audit.SingleAsync();
+            Assert.Equal("FirstAdministratorSetup", audit.Action);
+            var serialized = System.Text.Json.JsonSerializer.Serialize(audit);
+            Assert.DoesNotContain(login, serialized);
+            Assert.DoesNotContain(Password, serialized);
+        }
+        Assert.True((await CreateAsync(services)).Succeeded);
+        await using var verification = services.CreateAsyncScope();
+        var verifiedDb = verification.ServiceProvider.GetRequiredService<AccessDbContext>();
+        Assert.Single(await verifiedDb.Users.ToListAsync());
+        Assert.Equal(1, await verifiedDb.Audit.CountAsync(x => x.Result == "InvalidInput"));
+        Assert.Equal(1, await verifiedDb.Audit.CountAsync(x => x.Result == "Created"));
+    }
+
+    [Theory]
+    [InlineData(0xFFFE)]
+    [InlineData(0xD800)]
+    [InlineData(0xDC00)]
+    public async Task UnnormalizableLoginIsRejectedWithAuditAndAllowsRetry(int codeUnit)
+    {
+        await using var services = fixture.CreateServices();
+        await ResetAsync(services);
+        var login = "admin" + (char)codeUnit;
+        var result = await CreateAsync(services, login);
+        Assert.False(result.Succeeded);
+        Assert.NotEmpty(result.Errors);
+        Assert.All(result.Errors, error => Assert.Matches("[а-яА-Я]", error));
+        await AssertRejectedAsync(services);
+        await using (var scope = services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AccessDbContext>();
+            var audit = await db.Audit.SingleAsync();
+            Assert.Equal("FirstAdministratorSetup", audit.Action);
+            var serialized = System.Text.Json.JsonSerializer.Serialize(audit);
+            Assert.DoesNotContain("admin", serialized);
+            Assert.DoesNotContain(Password, serialized);
+        }
+        Assert.True((await CreateAsync(services)).Succeeded);
+        await using var verification = services.CreateAsyncScope();
+        var verifiedDb = verification.ServiceProvider.GetRequiredService<AccessDbContext>();
+        Assert.Single(await verifiedDb.Users.ToListAsync());
+        Assert.Equal(1, await verifiedDb.Audit.CountAsync(x => x.Result == "InvalidInput"));
+        Assert.Equal(1, await verifiedDb.Audit.CountAsync(x => x.Result == "Created"));
+    }
+
+    [Theory]
+    [InlineData(0xFFFF)]
+    [InlineData(0xFFFD)]
+    [InlineData(0x1F600)]
+    public async Task SupportedUnicodeLoginCanCreateAdministrator(int codePoint)
+    {
+        await using var services = fixture.CreateServices();
+        await ResetAsync(services);
+        var login = "admin" + char.ConvertFromUtf32(codePoint);
+        Assert.True((await CreateAsync(services, login)).Succeeded);
+        await using var scope = services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AccessDbContext>();
+        Assert.Equal(login, (await db.Users.SingleAsync()).UserName);
+        Assert.Equal("Created", (await db.Audit.SingleAsync()).Result);
+    }
+
+    [Theory]
     [InlineData("")]
     [InlineData("a")]
     [InlineData("weakpassword")]

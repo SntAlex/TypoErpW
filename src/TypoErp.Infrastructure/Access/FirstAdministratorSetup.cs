@@ -43,6 +43,25 @@ internal sealed class FirstAdministratorSetup(AccessDbContext db, UserManager<Em
                 ["Задайте логин до 256 символов без управляющих символов и пробелов по краям."],
                 cancellationToken
             );
+        string? normalizedLogin;
+        try
+        {
+            normalizedLogin = users.NormalizeName(login);
+        }
+        catch (ArgumentException)
+        {
+            return await RejectAsync(
+                "InvalidInput",
+                ["Логин содержит символы, которые не поддерживаются нормализацией Identity."],
+                cancellationToken
+            );
+        }
+        if (normalizedLogin?.Length > 256)
+            return await RejectAsync(
+                "InvalidInput",
+                ["Логин после нормализации Identity должен содержать не более 256 символов."],
+                cancellationToken
+            );
         if (string.IsNullOrEmpty(password))
             return await RejectAsync("InvalidInput", ["Задайте пароль."], cancellationToken);
 
