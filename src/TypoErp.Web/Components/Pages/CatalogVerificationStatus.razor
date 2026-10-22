@@ -1,0 +1,72 @@
+@implements IAsyncDisposable
+@using TypoErp.Application.Catalog.Synchronization
+@using TypoErp.Web.Access
+@inject ICatalogVerificationProgress VerificationProgress
+@inject AuthenticationStateProvider AuthenticationState
+@inject ILogger<CatalogVerificationStatus> Logger
+
+<section aria-label="Проверка содержимого каталога">
+    @if (_progress is { } progress)
+    {
+        <p role="status">Подтверждено файлов SHA-256: @progress.VerifiedFiles из @progress.TotalFiles.</p>
+        @if (progress.TotalFiles == 0)
+        {
+            <p>В текущем индексе нет файлов для проверки.</p>
+        }
+    }
+    else
+    {
+        <p role="status">Прогресс проверки содержимого недоступен.</p>
+    }
+    <p>Счётчики отражают доверие к текущему индексу. Они не показывают ход или успех нового полного чтения и не гарантируют отсутствие внешних изменений без чтения файлов.</p>
+</section>
+
+@code {
+    private readonly CancellationTokenSource _stop = new();
+    private Task _polling = Task.CompletedTask;
+    private CatalogVerificationProgress? _progress;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await RefreshAsync();
+        _polling = PollAsync();
+    }
+
+    private async Task RefreshAsync()
+    {
+        try
+        {
+            var session = SessionPrincipal.GetAccessSession((await AuthenticationState.GetAuthenticationStateAsync()).User);
+            _progress = await VerificationProgress.GetProgressAsync(session, _stop.Token);
+        }
+        catch (OperationCanceledException) when (_stop.IsCancellationRequested) { }
+        catch (Exception exception)
+        {
+            _progress = null;
+            Logger.LogError(exception, "Не удалось прочитать прогресс проверки содержимого каталога");
+        }
+    }
+
+    private async Task PollAsync()
+    {
+        try
+        {
+            using var timer = new PeriodicTimer(TimeSpan.FromSeconds(2));
+            while (await timer.WaitForNextTickAsync(_stop.Token))
+                await InvokeAsync(async () =>
+                {
+                    await RefreshAsync();
+                    if (!_stop.IsCancellationRequested)
+                        StateHasChanged();
+                });
+        }
+        catch (OperationCanceledException) when (_stop.IsCancellationRequested) { }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await _stop.CancelAsync();
+        await _polling;
+        _stop.Dispose();
+    }
+}

@@ -9,6 +9,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using MudBlazor.Services;
 using TypoErp.Application.Access;
+using TypoErp.Application.Catalog.Synchronization;
 using TypoErp.Application.Storage;
 using TypoErp.Infrastructure;
 using TypoErp.Infrastructure.Access;
@@ -16,6 +17,7 @@ using TypoErp.Infrastructure.Catalog;
 using TypoErp.Infrastructure.Storage;
 using TypoErp.Web;
 using TypoErp.Web.Access;
+using TypoErp.Web.Catalog;
 using TypoErp.Web.Components;
 using TypoErp.Web.Configuration;
 
@@ -134,6 +136,14 @@ builder.Services.AddCatalogSynchronization(services =>
     var storage = services.GetRequiredService<IOptions<StorageOptions>>().Value;
     return Path.Combine(storage.Root, storage.CatalogDirectory);
 });
+
+builder.Services.AddSingleton<CatalogVerificationWorker>();
+builder.Services.AddSingleton<ICatalogInitialVerificationScheduler>(services =>
+    services.GetRequiredService<CatalogVerificationWorker>()
+);
+builder.Services.AddHostedService(services =>
+    services.GetRequiredService<CatalogVerificationWorker>()
+);
 
 var app = builder.Build();
 app.UseExceptionHandler("/Error", createScopeForErrors: true);

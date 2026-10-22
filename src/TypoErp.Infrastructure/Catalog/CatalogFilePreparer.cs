@@ -98,7 +98,7 @@ public static class CatalogFilePreparer
                 }
                 if (
                     file.Size != entry.Length
-                    || file.ModifiedAt != entry.LastModifiedUtc
+                    || !CatalogFileMetadata.SameModifiedAt(file.ModifiedAt, entry.LastModifiedUtc)
                     || file.Version is not null
                 )
                     file.HashTrust = file.Sha256 is null

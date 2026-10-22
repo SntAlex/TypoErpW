@@ -115,6 +115,50 @@ namespace TypoErp.Infrastructure.Catalog.Migrations
                         });
                 });
 
+            modelBuilder.Entity("TypoErp.Infrastructure.Catalog.CatalogVerificationRecord", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("CheckedFiles")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Error")
+                        .HasColumnType("text");
+
+                    b.Property<DateTimeOffset?>("FinishedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("IsFull")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Phase")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int>("ProcessedFiles")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Result")
+                        .HasColumnType("text");
+
+                    b.Property<DateTimeOffset>("StartedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int?>("TotalFiles")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("StartedAt", "Id");
+
+                    b.ToTable("VerificationRuns", "catalog", t =>
+                        {
+                            t.HasCheckConstraint("CK_VerificationRuns_Progress", "\"CheckedFiles\" >= 0 AND \"ProcessedFiles\" >= \"CheckedFiles\" AND (\"TotalFiles\" IS NULL OR \"TotalFiles\" >= \"ProcessedFiles\")");
+                        });
+                });
+
             modelBuilder.Entity("TypoErp.Infrastructure.Catalog.CategoryRecord", b =>
                 {
                     b.Property<Guid>("Id")

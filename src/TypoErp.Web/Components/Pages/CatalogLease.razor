@@ -17,6 +17,7 @@
 <PageTitle>Аренда каталога — TypoErp</PageTitle>
 <MudText Typo="Typo.h4" GutterBottom="true">Аренда каталога</MudText>
 <p>При получении аренды автоматически выполняется сверка каталога. Редактирование доступно после её успешного завершения.</p>
+<p>После успешной сверки сервер запускает фоновую первичную проверку SHA-256. Уже подтверждённые неизменившиеся файлы пропускаются. Ход и итог отображаются ниже.</p>
 <p>Продление выполняется автоматически, пока открыта эта страница. При уходе аренда освобождается.
     После потери соединения аренда может сохраняться до завершения сессии страницы или окончания срока.</p>
 @if (_client?.Message is { } message)
@@ -37,6 +38,9 @@
     </dl>
 }
 <CatalogSynchronizationStatus />
+<CatalogVerificationStatus />
+<CatalogVerificationRunStatus />
+<CatalogVerificationCommand Token="@_client?.Token" />
 <fieldset disabled="@_busy">
     <button type="button" @onclick="RefreshAsync">Обновить состояние аренды</button>
     <button type="button" disabled="@(_client?.Token is not null)" @onclick="ReserveAsync">Зарезервировать аренду</button>

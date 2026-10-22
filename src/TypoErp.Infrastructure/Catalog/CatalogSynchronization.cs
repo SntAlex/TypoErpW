@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using TypoErp.Application.Access;
 using TypoErp.Application.Catalog.Editing;
@@ -12,6 +13,7 @@ internal sealed class CatalogSynchronization(
     ICatalogOperations operations,
     CatalogSynchronizationRunner runner,
     string catalogRoot,
+    ICatalogInitialVerificationScheduler? verificationScheduler,
     ILogger<CatalogSynchronization> logger
 ) : ICatalogSynchronization
 {
@@ -65,13 +67,14 @@ internal sealed class CatalogSynchronization(
         CancellationToken cancellationToken = default
     ) => RunAsync(session, token, true, cancellationToken);
 
-    private Task<CatalogOperationResult> RunAsync(
+    private async Task<CatalogOperationResult> RunAsync(
         AccessSession? session,
         CatalogLeaseToken token,
         bool isManual,
         CancellationToken cancellationToken
-    ) =>
-        operations.SynchronizeAsync(
+    )
+    {
+        var result = await operations.SynchronizeAsync(
             session,
             token,
             async ct =>
@@ -81,6 +84,10 @@ internal sealed class CatalogSynchronization(
             cancellationToken,
             isManual: isManual
         );
+        if (result == CatalogOperationResult.Completed)
+            verificationScheduler?.TryStartInitial(session, token);
+        return result;
+    }
 }
 
 public static class CatalogSynchronizationServices
@@ -92,11 +99,17 @@ public static class CatalogSynchronizationServices
     )
     {
         services.AddSingleton<CatalogSynchronizationRunner>();
+        services.TryAddSingleton<TimeProvider>(TimeProvider.System);
+        services.AddSingleton<CatalogInitialVerificationRunner>();
+        services.AddSingleton<ICatalogContentVerification, CatalogContentVerification>();
+        services.AddSingleton<ICatalogVerificationProgress, CatalogVerificationProgressReader>();
+        services.AddSingleton<ICatalogVerificationState, CatalogVerificationStateReader>();
         services.AddSingleton<ICatalogSynchronization>(provider => new CatalogSynchronization(
             provider.GetRequiredService<ICatalogLeaseReservations>(),
             provider.GetRequiredService<ICatalogOperations>(),
             provider.GetRequiredService<CatalogSynchronizationRunner>(),
             catalogRoot(provider),
+            provider.GetService<ICatalogInitialVerificationScheduler>(),
             provider.GetRequiredService<ILogger<CatalogSynchronization>>()
         ));
         services.AddSingleton<ICatalogSynchronizationSettings>(
@@ -105,7 +118,8 @@ public static class CatalogSynchronizationServices
                 provider.GetRequiredService<ICatalogOperations>(),
                 provider.GetRequiredService<IDbContextFactory<CatalogDbContext>>(),
                 provider.GetRequiredService<CatalogSynchronizationRunner>(),
-                catalogRoot(provider)
+                catalogRoot(provider),
+                provider.GetService<ICatalogInitialVerificationScheduler>()
             )
         );
         return services;

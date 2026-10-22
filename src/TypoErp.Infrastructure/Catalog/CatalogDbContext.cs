@@ -14,6 +14,7 @@ public sealed class CatalogDbContext(DbContextOptions<CatalogDbContext> options)
     public DbSet<AdditionalTagRecord> AdditionalTags => Set<AdditionalTagRecord>();
     public DbSet<ProductTagRecord> ProductTags => Set<ProductTagRecord>();
     public DbSet<ProductFileRecord> ProductFiles => Set<ProductFileRecord>();
+    public DbSet<CatalogVerificationRecord> VerificationRuns => Set<CatalogVerificationRecord>();
 
     public DbSet<CatalogValidationSettingsRecord> ValidationSettings =>
         Set<CatalogValidationSettingsRecord>();
@@ -21,6 +22,19 @@ public sealed class CatalogDbContext(DbContextOptions<CatalogDbContext> options)
     protected override void OnModelCreating(ModelBuilder model)
     {
         model.HasDefaultSchema("catalog");
+        var runs = model.Entity<CatalogVerificationRecord>();
+        runs.HasKey(x => x.Id);
+        runs.Property(x => x.Phase).HasConversion<string>();
+        runs.Property(x => x.Result).HasConversion<string>();
+        runs.HasIndex(x => new { x.StartedAt, x.Id });
+        runs.ToTable(
+            "VerificationRuns",
+            t =>
+                t.HasCheckConstraint(
+                    "CK_VerificationRuns_Progress",
+                    "\"CheckedFiles\" >= 0 AND \"ProcessedFiles\" >= \"CheckedFiles\" AND (\"TotalFiles\" IS NULL OR \"TotalFiles\" >= \"ProcessedFiles\")"
+                )
+        );
         var settings = model.Entity<CatalogValidationSettingsRecord>();
         settings.HasKey(x => x.Id);
         settings.Property(x => x.Id).ValueGeneratedNever();

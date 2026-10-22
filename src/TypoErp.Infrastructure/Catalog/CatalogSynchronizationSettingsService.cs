@@ -10,7 +10,8 @@ internal sealed class CatalogSynchronizationSettingsService(
     ICatalogOperations operations,
     IDbContextFactory<CatalogDbContext> contexts,
     CatalogSynchronizationRunner runner,
-    string catalogRoot
+    string catalogRoot,
+    ICatalogInitialVerificationScheduler? verificationScheduler
 ) : ICatalogSynchronizationSettings
 {
     public async Task<CatalogSynchronizationSettings?> ReadAsync(
@@ -30,7 +31,7 @@ internal sealed class CatalogSynchronizationSettingsService(
         return await CatalogValidationSettings.ReadSynchronizationAsync(db, cancellationToken);
     }
 
-    public Task<CatalogOperationResult> SaveAsync(
+    public async Task<CatalogOperationResult> SaveAsync(
         AccessSession? session,
         CatalogLeaseToken token,
         CatalogSynchronizationSettings settings,
@@ -49,7 +50,7 @@ internal sealed class CatalogSynchronizationSettingsService(
                 IgnoredFileNames = settings.Validation.IgnoredFileNames.ToArray(),
             },
         };
-        return operations.UpdateSettingsAsync(
+        var result = await operations.UpdateSettingsAsync(
             session,
             token,
             async ct =>
@@ -58,5 +59,8 @@ internal sealed class CatalogSynchronizationSettingsService(
             },
             cancellationToken
         );
+        if (result == CatalogOperationResult.Completed)
+            verificationScheduler?.TryStartInitial(session, token);
+        return result;
     }
 }

@@ -1,0 +1,55 @@
+@implements IAsyncDisposable
+@using TypoErp.Application.Catalog.Editing
+@using TypoErp.Web.Access
+@using TypoErp.Web.Catalog
+@inject CatalogVerificationWorker Worker
+@inject AuthenticationStateProvider AuthenticationState
+@inject ILogger<CatalogVerificationCommandClient> Logger
+
+<section aria-label="Запуск полной проверки содержимого">
+    <button type="button" disabled="@(Token is null || _client?.IsPending == true)" @onclick="StartAsync">Полностью проверить содержимое всех файлов</button>
+    <p>Проверка заново читает все файлы в фоне. Требуются право синхронизации и аренда после успешной структурной сверки. Ход и сохранённый итог показаны в последнем проходе.</p>
+    @if (_client?.Message is { } message)
+    {
+        <p role="status">@message</p>
+    }
+</section>
+
+@code {
+    [Parameter] public CatalogLeaseToken? Token { get; set; }
+    private CatalogVerificationCommandClient? _client;
+    private readonly CancellationTokenSource _stop = new();
+    private Task _polling = Task.CompletedTask;
+
+    protected override void OnInitialized()
+    {
+        _client = new(Worker,
+            async () => SessionPrincipal.GetAccessSession((await AuthenticationState.GetAuthenticationStateAsync()).User), Logger);
+        _polling = PollAsync();
+    }
+
+    private Task StartAsync() => _stop.IsCancellationRequested ? Task.CompletedTask : _client!.StartAsync(Token, _stop.Token);
+
+    private async Task PollAsync()
+    {
+        try
+        {
+            using var timer = new PeriodicTimer(TimeSpan.FromSeconds(2));
+            while (await timer.WaitForNextTickAsync(_stop.Token))
+                await InvokeAsync(() =>
+                {
+                    if (!_stop.IsCancellationRequested)
+                        StateHasChanged();
+                });
+        }
+        catch (OperationCanceledException) when (_stop.IsCancellationRequested) { }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await _stop.CancelAsync();
+        await _polling;
+        // Only observation belongs to this component; the worker owns execution.
+        _stop.Dispose();
+    }
+}

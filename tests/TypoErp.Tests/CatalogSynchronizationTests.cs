@@ -16,7 +16,8 @@ public sealed partial class CatalogLeaseReservationTests
 {
     private async Task<ServiceProvider> SynchronizationServices(
         FakeStorage storage,
-        SaveChangesInterceptor? failure = null
+        SaveChangesInterceptor? failure = null,
+        bool backgroundVerification = false
     )
     {
         // AccessDatabase disables collection parallelism: both schemas are isolated here.
@@ -37,6 +38,13 @@ public sealed partial class CatalogLeaseReservationTests
         });
         services.AddSingleton<IStorage>(storage);
         services.AddCatalogSynchronization(_ => "/storage/catalog");
+        if (backgroundVerification)
+        {
+            services.AddSingleton<TypoErp.Web.Catalog.CatalogVerificationWorker>();
+            services.AddSingleton<ICatalogInitialVerificationScheduler>(provider =>
+                provider.GetRequiredService<TypoErp.Web.Catalog.CatalogVerificationWorker>()
+            );
+        }
         return services.BuildServiceProvider(validateScopes: true);
     }
 

@@ -162,6 +162,80 @@ public sealed class CatalogFilePreparerTests(CatalogDatabaseFixture fixture)
         Assert.Null(result.Version);
     }
 
+    [Theory]
+    [InlineData(1970)]
+    [InlineData(1999)]
+    [InlineData(2000)]
+    [InlineData(2026)]
+    public async Task DatabaseTimestampPrecisionDoesNotInvalidateUnchangedFile(int year)
+    {
+        await using var db = fixture.CreateContext();
+        await using var tx = await db.Database.BeginTransactionAsync();
+        var product = await AddProduct(db);
+        var file = Verified(product);
+        var origin = new DateTimeOffset(year, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        var observedTime = origin.AddTicks(1234567);
+        file.ModifiedAt = observedTime;
+        db.Add(file);
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+        product = await db.Products.SingleAsync(p => p.Id == product.Id);
+        var source = Source(product, file.Name);
+        source = source with
+        {
+            Snapshot = source.Snapshot with
+            {
+                Source = source.Snapshot.Source with
+                {
+                    Entries = source
+                        .Snapshot.Source.Entries.Select(entry =>
+                            entry with
+                            {
+                                LastModifiedUtc = observedTime,
+                            }
+                        )
+                        .ToArray(),
+                },
+            },
+        };
+        var before = await db.ProductFiles.SingleAsync(f => f.Id == file.Id);
+        Assert.Equal(HashTrustState.Verified, before.HashTrust);
+        Assert.Equal(3, source.Snapshot.Source.Entries.Single().Length);
+        Assert.Equal(origin.AddTicks(year < 2000 ? 1234570 : 1234560), before.ModifiedAt);
+        await CatalogFilePreparer.PrepareAsync(db, [source]);
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+        var saved = await db.ProductFiles.SingleAsync(f => f.Id == file.Id);
+        Assert.Equal(HashTrustState.Verified, saved.HashTrust);
+        Assert.Equal(file.Sha256, saved.Sha256);
+        // A change of a full microsecond remains observable in PostgreSQL.
+        product = await db.Products.SingleAsync(p => p.Id == product.Id);
+        source = source with
+        {
+            Product = product,
+            Snapshot = source.Snapshot with
+            {
+                Source = source.Snapshot.Source with
+                {
+                    Entries = source
+                        .Snapshot.Source.Entries.Select(entry =>
+                            entry with
+                            {
+                                LastModifiedUtc = observedTime.AddTicks(10),
+                            }
+                        )
+                        .ToArray(),
+                },
+            },
+        };
+        await CatalogFilePreparer.PrepareAsync(db, [source]);
+        await db.SaveChangesAsync();
+        Assert.Equal(
+            HashTrustState.Unconfirmed,
+            (await db.ProductFiles.AsNoTracking().SingleAsync(f => f.Id == file.Id)).HashTrust
+        );
+    }
+
     [Fact]
     public async Task RepeatMoveAndClassificationChangePreserveFileIdAndHash()
     {

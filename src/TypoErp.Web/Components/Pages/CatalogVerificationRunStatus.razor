@@ -1,0 +1,101 @@
+@implements IAsyncDisposable
+@using TypoErp.Application.Catalog.Synchronization
+@using TypoErp.Application.Catalog.Editing
+@using TypoErp.Web.Access
+@inject ICatalogVerificationState VerificationState
+@inject AuthenticationStateProvider AuthenticationState
+@inject ILogger<CatalogVerificationRunStatus> Logger
+
+<section aria-label="Последний проход проверки содержимого">
+    <p role="status">@Message</p>
+    @if (_state is { } state)
+    {
+        <dl>
+            <dt>Проход (ID)</dt><dd>@state.Id</dd>
+            <dt>Режим</dt><dd>@(state.IsFull ? "Полная проверка с новым чтением всех файлов" : "Первичная проверка с продолжением по контрольным точкам")</dd>
+            <dt>Начало (UTC)</dt><dd>@FormatTime(state.StartedAt)</dd>
+            @if (state.FinishedAt is { } finished)
+            {
+                <dt>Окончание (UTC)</dt><dd>@FormatTime(finished)</dd>
+            }
+        </dl>
+        @if (state.Progress is { } progress)
+        {
+            <p>Обработано файлов в этом проходе: @progress.ProcessedFiles из @progress.TotalFiles.</p>
+            <p>Новых чтений с сохранением результата: @progress.CheckedFiles. Пропущено ранее подтверждённых: @progress.SkippedFiles.</p>
+        }
+        else
+        {
+            <p>Прогресс этого прохода ещё не сохранён.</p>
+        }
+    }
+    <p>Обработка всех файлов сама по себе не подтверждает успех прохода. Это сохранённое состояние операции, а не текущее доверие индекса или разрешение редактирования.</p>
+</section>
+
+@code {
+    private readonly CancellationTokenSource _stop = new();
+    private Task _polling = Task.CompletedTask;
+    private CatalogVerificationState? _state;
+    private string Message => _state?.Phase switch
+    {
+        CatalogVerificationPhase.Running => "Итог прохода ещё не подтверждён. После прерывания процесса это состояние может сохраняться до нового запуска.",
+        CatalogVerificationPhase.Completed => "Последний проход проверки содержимого завершён успешно.",
+        CatalogVerificationPhase.Failed => "Последний проход проверки содержимого завершился ошибкой.",
+        CatalogVerificationPhase.Cancelled => "Последний проход проверки содержимого отменён.",
+        CatalogVerificationPhase.Rejected => _state.Result switch
+        {
+            CatalogOperationResult.IdentityConflict => "Проход не подтверждён: неоднозначная идентичность товаров. Проверены только однозначные файлы.",
+            CatalogOperationResult.Denied => "Проход не подтверждён: доступ запрещён.",
+            CatalogOperationResult.LeaseLost => "Проход не подтверждён: аренда потеряна.",
+            CatalogOperationResult.SynchronizationRequired => "Проход не подтверждён: требуется структурная сверка.",
+            _ => "Последний проход проверки содержимого не подтверждён.",
+        },
+        _ => "Сведения о последнем проходе недоступны или проход ещё не запускался.",
+    };
+
+    private static string FormatTime(DateTimeOffset time) => time.UtcDateTime.ToString("dd.MM.yyyy HH:mm:ss");
+
+    protected override async Task OnInitializedAsync()
+    {
+        await RefreshAsync();
+        _polling = PollAsync();
+    }
+
+    private async Task RefreshAsync()
+    {
+        try
+        {
+            var session = SessionPrincipal.GetAccessSession((await AuthenticationState.GetAuthenticationStateAsync()).User);
+            _state = await VerificationState.GetLatestAsync(session, _stop.Token);
+        }
+        catch (OperationCanceledException) when (_stop.IsCancellationRequested) { }
+        catch (Exception exception)
+        {
+            _state = null;
+            Logger.LogError(exception, "Не удалось прочитать состояние прохода проверки содержимого каталога");
+        }
+    }
+
+    private async Task PollAsync()
+    {
+        try
+        {
+            using var timer = new PeriodicTimer(TimeSpan.FromSeconds(2));
+            while (await timer.WaitForNextTickAsync(_stop.Token))
+                await InvokeAsync(async () =>
+                {
+                    await RefreshAsync();
+                    if (!_stop.IsCancellationRequested)
+                        StateHasChanged();
+                });
+        }
+        catch (OperationCanceledException) when (_stop.IsCancellationRequested) { }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await _stop.CancelAsync();
+        await _polling;
+        _stop.Dispose();
+    }
+}

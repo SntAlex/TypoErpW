@@ -195,6 +195,21 @@ internal sealed class CatalogOperationCoordinator(
             requireSynchronized: true
         );
 
+    public Task<CatalogOperationResult> VerifyAsync(
+        AccessSession? session,
+        CatalogLeaseToken token,
+        Func<CancellationToken, Task> verify,
+        CancellationToken cancellationToken = default,
+        bool isAutomatic = false
+    ) =>
+        RunAsync(
+            session,
+            token,
+            isAutomatic ? null : EmployeePermission.Synchronize,
+            verify,
+            cancellationToken
+        );
+
     public Task<CatalogOperationResult> ExecuteAsync(
         AccessSession? session,
         CatalogLeaseToken token,
