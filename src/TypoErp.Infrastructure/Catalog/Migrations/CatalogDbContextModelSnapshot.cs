@@ -38,6 +38,87 @@ namespace TypoErp.Infrastructure.Catalog.Migrations
                     b.ToTable("AdditionalTags", "catalog");
                 });
 
+            modelBuilder.Entity("TypoErp.Infrastructure.Catalog.CatalogEmptyTagDeletionRecord", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("CatalogRoot")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTimeOffset?>("CompletedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool?>("Deleted")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("RelativePath")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CompletedAt");
+
+                    b.ToTable("EmptyTagDeletions", "catalog");
+                });
+
+            modelBuilder.Entity("TypoErp.Infrastructure.Catalog.CatalogIdentityCreationRecord", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("AppliedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("CatalogRoot")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<Guid>("ProductId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("RelativePath")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AppliedAt");
+
+                    b.ToTable("IdentityCreations", "catalog");
+                });
+
+            modelBuilder.Entity("TypoErp.Infrastructure.Catalog.CatalogNameChangeRecord", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("CatalogRoot")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTimeOffset?>("CompletedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("IsDirectory")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("RelativePath")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CompletedAt");
+
+                    b.ToTable("NameChanges", "catalog");
+                });
+
             modelBuilder.Entity("TypoErp.Infrastructure.Catalog.CatalogProduct", b =>
                 {
                     b.Property<Guid>("Id")
@@ -96,6 +177,39 @@ namespace TypoErp.Infrastructure.Catalog.Migrations
                     b.HasIndex("PrimaryTagId", "TrashedAt");
 
                     b.ToTable("Products", "catalog");
+                });
+
+            modelBuilder.Entity("TypoErp.Infrastructure.Catalog.CatalogSynchronizationRecord", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("AutoNormalizeNames")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("CatalogRoot")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTimeOffset?>("CompletedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset?>("ReconciledAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset>("StartedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("ValidationJson")
+                        .IsRequired()
+                        .HasColumnType("jsonb");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ReconciledAt");
+
+                    b.ToTable("SynchronizationRuns", "catalog");
                 });
 
             modelBuilder.Entity("TypoErp.Infrastructure.Catalog.CatalogValidationSettingsRecord", b =>

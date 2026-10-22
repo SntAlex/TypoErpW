@@ -38,7 +38,7 @@
     private CatalogVerificationState? _state;
     private string Message => _state?.Phase switch
     {
-        CatalogVerificationPhase.Running => "Итог прохода ещё не подтверждён. После прерывания процесса это состояние может сохраняться до нового запуска.",
+        CatalogVerificationPhase.Running => "Итог прохода ещё не подтверждён. При перезапуске прерванный проход будет отмечен как завершившийся ошибкой; первичная проверка продолжится после получения аренды и сверки.",
         CatalogVerificationPhase.Completed => "Последний проход проверки содержимого завершён успешно.",
         CatalogVerificationPhase.Failed => "Последний проход проверки содержимого завершился ошибкой.",
         CatalogVerificationPhase.Cancelled => "Последний проход проверки содержимого отменён.",

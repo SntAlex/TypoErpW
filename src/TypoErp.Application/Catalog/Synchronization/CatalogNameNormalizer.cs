@@ -5,7 +5,7 @@ using TypoErp.Domain.Catalog.Names;
 namespace TypoErp.Application.Catalog.Synchronization;
 
 // Internal stage: caller holds the catalog operation gate. No write readiness is published.
-public sealed class CatalogNameNormalizer(IStorage storage)
+public sealed class CatalogNameNormalizer(IStorage storage, ICatalogNameRecovery? journal = null)
 {
     public async Task<CatalogSnapshot> NormalizeAsync(
         string catalogRoot,
@@ -28,11 +28,14 @@ public sealed class CatalogNameNormalizer(IStorage storage)
         foreach (var entry in plan.OrderByDescending(entry => entry.Key.Path.Count(c => c == '/')))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            await storage.RenameAsync(
-                entry.Key,
-                NameNormalizer.Normalize(Name(entry.Key.Path)),
-                cancellationToken
-            );
+            if (journal is not null)
+                await journal.RenameAsync(entry, cancellationToken);
+            else
+                await storage.RenameAsync(
+                    entry.Key,
+                    NameNormalizer.Normalize(Name(entry.Key.Path)),
+                    cancellationToken
+                );
         }
         if (plan.Count > 0)
         {

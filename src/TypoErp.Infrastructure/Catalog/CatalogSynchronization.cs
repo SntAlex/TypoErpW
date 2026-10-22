@@ -104,6 +104,22 @@ public static class CatalogSynchronizationServices
         services.AddSingleton<ICatalogContentVerification, CatalogContentVerification>();
         services.AddSingleton<ICatalogVerificationProgress, CatalogVerificationProgressReader>();
         services.AddSingleton<ICatalogVerificationState, CatalogVerificationStateReader>();
+        services.AddSingleton<ICatalogVerificationRecovery, CatalogVerificationRecovery>();
+        services.AddSingleton<ICatalogNameRecovery>(provider => new CatalogNameJournal(
+            provider.GetRequiredService<TypoErp.Application.Storage.IStorage>(),
+            provider.GetRequiredService<IDbContextFactory<CatalogDbContext>>(),
+            catalogRoot(provider)
+        ));
+        services.AddSingleton<ICatalogEmptyTagRecovery>(provider => new CatalogEmptyTagJournal(
+            provider.GetRequiredService<TypoErp.Application.Storage.IStorage>(),
+            provider.GetRequiredService<IDbContextFactory<CatalogDbContext>>(),
+            catalogRoot(provider)
+        ));
+        services.AddSingleton<ICatalogIdentityRecovery>(provider => new CatalogIdentityJournal(
+            provider.GetRequiredService<TypoErp.Application.Storage.IStorage>(),
+            provider.GetRequiredService<IDbContextFactory<CatalogDbContext>>(),
+            catalogRoot(provider)
+        ));
         services.AddSingleton<ICatalogSynchronization>(provider => new CatalogSynchronization(
             provider.GetRequiredService<ICatalogLeaseReservations>(),
             provider.GetRequiredService<ICatalogOperations>(),

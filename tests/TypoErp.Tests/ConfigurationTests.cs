@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using TypoErp.Application.Catalog.Synchronization;
 using TypoErp.Application.Storage;
 using TypoErp.Infrastructure;
 using TypoErp.Infrastructure.Access;
@@ -57,7 +58,7 @@ public sealed class ConfigurationTests
     }
 
     [Fact]
-    public async Task CatalogContextsAreIndependentAndDoNotConnectAtStartup()
+    public async Task CatalogContextsAreIndependentAndInitiallyClosed()
     {
         await using var factory = CreateFactory();
         var contexts = factory.Services.GetRequiredService<IDbContextFactory<CatalogDbContext>>();
@@ -109,6 +110,15 @@ public sealed class ConfigurationTests
         new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment("Testing");
+            // These configuration tests deliberately use an unreachable database.
+            // Real startup recovery is exercised separately against TestDatabase.
+            builder.ConfigureServices(services =>
+            {
+                services.AddSingleton<ICatalogVerificationRecovery, ConfigurationRecovery>();
+                services.AddSingleton<ICatalogIdentityRecovery, ConfigurationRecovery>();
+                services.AddSingleton<ICatalogEmptyTagRecovery, ConfigurationRecovery>();
+                services.AddSingleton<ICatalogNameRecovery, ConfigurationRecovery>();
+            });
             builder.ConfigureAppConfiguration(
                 (_, configuration) =>
                 {
@@ -127,4 +137,19 @@ public sealed class ConfigurationTests
                 }
             );
         });
+
+    private sealed class ConfigurationRecovery
+        : ICatalogVerificationRecovery,
+            ICatalogIdentityRecovery,
+            ICatalogEmptyTagRecovery,
+            ICatalogNameRecovery
+    {
+        public Task RenameAsync(
+            TypoErp.Application.Storage.StorageEntry source,
+            CancellationToken cancellationToken = default
+        ) => Task.CompletedTask;
+
+        public Task<int> RecoverAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult(0);
+    }
 }

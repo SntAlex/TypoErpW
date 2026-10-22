@@ -25,7 +25,8 @@ public sealed class AccessDatabaseCollection;
 [Trait("Category", "Integration")]
 [Collection("AccessDatabase")]
 public sealed class EmployeeAuthenticationTests(AccessDatabaseFixture fixture)
-    : IClassFixture<AccessDatabaseFixture>
+    : IClassFixture<AccessDatabaseFixture>,
+        IClassFixture<CatalogDatabaseFixture>
 {
     private const string Password = "Test-only!Session42";
 

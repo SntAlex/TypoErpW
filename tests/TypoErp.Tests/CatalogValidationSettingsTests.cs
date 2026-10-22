@@ -22,7 +22,7 @@ public sealed class CatalogValidationSettingsTests(CatalogDatabaseFixture fixtur
     {
         await using var db = fixture.CreateContext();
         await db.Database.ExecuteSqlRawAsync(
-            "TRUNCATE catalog.\"ValidationSettings\", catalog.\"Products\", catalog.\"Candidates\", catalog.\"PrimaryTags\", catalog.\"Categories\", catalog.\"Formats\" CASCADE"
+            "TRUNCATE catalog.\"SynchronizationRuns\", catalog.\"NameChanges\", catalog.\"EmptyTagDeletions\", catalog.\"IdentityCreations\", catalog.\"ValidationSettings\", catalog.\"Products\", catalog.\"Candidates\", catalog.\"PrimaryTags\", catalog.\"Categories\", catalog.\"Formats\" CASCADE"
         );
     }
 

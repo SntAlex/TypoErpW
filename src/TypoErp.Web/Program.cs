@@ -137,6 +137,10 @@ builder.Services.AddCatalogSynchronization(services =>
     return Path.Combine(storage.Root, storage.CatalogDirectory);
 });
 
+builder.Services.AddHostedService<CatalogVerificationRecoveryStartup>();
+builder.Services.AddHostedService<CatalogNameRecoveryStartup>();
+builder.Services.AddHostedService<CatalogIdentityRecoveryStartup>();
+builder.Services.AddHostedService<CatalogEmptyTagRecoveryStartup>();
 builder.Services.AddSingleton<CatalogVerificationWorker>();
 builder.Services.AddSingleton<ICatalogInitialVerificationScheduler>(services =>
     services.GetRequiredService<CatalogVerificationWorker>()

@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using TypoErp.Application.Catalog.Synchronization;
 using TypoErp.Application.Storage;
@@ -39,17 +40,43 @@ public sealed class CatalogSynchronizationRunner(
         if (replacement is not null)
             CatalogValidationSettings.Validate(settings.Validation);
         options ??= settings.Validation;
+        // Intent survives any subsequent file change or projection rollback.
+        if (
+            await db.SynchronizationRuns.AnyAsync(
+                run => run.ReconciledAt == null && run.CatalogRoot != catalogRoot,
+                cancellationToken
+            )
+        )
+            throw new IOException(
+                "Нельзя продолжить сверку: изменён корень незавершённой операции."
+            );
+        var attempt = new CatalogSynchronizationRecord
+        {
+            CatalogRoot = catalogRoot,
+            ValidationJson = JsonSerializer.Serialize(options),
+            AutoNormalizeNames = settings.AutoNormalizeNames,
+        };
+        db.SynchronizationRuns.Add(attempt);
+        await db.SaveChangesAsync(cancellationToken);
+        // Do not retain the tracked intent across projection SaveChanges calls.
+        db.Entry(attempt).State = EntityState.Detached;
+        var names = new CatalogNameJournal(storage, contexts, catalogRoot);
+        await names.RecoverAsync(cancellationToken);
+        var identities = new CatalogIdentityJournal(storage, contexts, catalogRoot);
+        await identities.RecoverAsync(cancellationToken);
+        var emptyTagsJournal = new CatalogEmptyTagJournal(storage, contexts, catalogRoot);
+        await emptyTagsJournal.RecoverAsync(cancellationToken);
         // Read/validate settings before any storage mutation. Storage changes survive
         // a later failure; a retry scans the actual state under the caller's gate.
         CatalogSnapshot? normalized = null;
         if (settings.AutoNormalizeNames)
-            normalized = await new CatalogNameNormalizer(storage).NormalizeAsync(
+            normalized = await new CatalogNameNormalizer(storage, names).NormalizeAsync(
                 catalogRoot,
                 true,
                 options.NameLimits,
                 cancellationToken
             );
-        var snapshot = await new CatalogIdentityInitializer(storage).InitializeAsync(
+        var snapshot = await new CatalogIdentityInitializer(storage, identities).InitializeAsync(
             cancellationToken
         );
         // Only a completed scan can establish emptiness. Include every kind of
@@ -72,11 +99,11 @@ public sealed class CatalogSynchronizationRunner(
             cancellationToken.ThrowIfCancellationRequested();
             // The adapter rechecks emptiness; false preserves a concurrently
             // populated directory. Errors/cancellation must fail the whole run.
-            await storage.DeleteDirectoryIfEmptyAsync(tag.Key, cancellationToken);
+            await emptyTagsJournal.DeleteAsync(tag.Key, cancellationToken);
         }
         if (emptyTags.Length > 0)
             // Reread even after false: the projection must include new entries.
-            snapshot = await new CatalogIdentityInitializer(storage).InitializeAsync(
+            snapshot = await new CatalogIdentityInitializer(storage, identities).InitializeAsync(
                 cancellationToken
             );
         if (normalized is not null)
@@ -106,6 +133,22 @@ public sealed class CatalogSynchronizationRunner(
             options,
             cancellationToken
         );
+        cancellationToken.ThrowIfCancellationRequested();
+        var completedAt = DateTimeOffset.UtcNow;
+        await db
+            .SynchronizationRuns.Where(run =>
+                run.ReconciledAt == null && run.CatalogRoot == catalogRoot
+            )
+            .ExecuteUpdateAsync(
+                update => update.SetProperty(run => run.ReconciledAt, completedAt),
+                cancellationToken
+            );
+        await db
+            .SynchronizationRuns.Where(run => run.Id == attempt.Id)
+            .ExecuteUpdateAsync(
+                update => update.SetProperty(run => run.CompletedAt, completedAt),
+                cancellationToken
+            );
         cancellationToken.ThrowIfCancellationRequested();
         await transaction.CommitAsync(cancellationToken);
         return result;

@@ -70,7 +70,11 @@ public sealed class CatalogSynchronizationRunnerTests(CatalogDatabaseFixture fix
             CancellationToken cancellationToken = default
         )
         {
-            if (Armed && ++saves == failOnSave)
+            if (
+                Armed
+                && eventData.Context!.Database.CurrentTransaction is not null
+                && ++saves == failOnSave
+            )
             {
                 if (cancel)
                 {
@@ -91,7 +95,7 @@ public sealed class CatalogSynchronizationRunnerTests(CatalogDatabaseFixture fix
     {
         await using var db = fixture.CreateContext();
         await db.Database.ExecuteSqlRawAsync(
-            "TRUNCATE catalog.\"ValidationSettings\", catalog.\"Products\", catalog.\"Candidates\", catalog.\"PrimaryTags\", catalog.\"Categories\", catalog.\"Formats\" CASCADE"
+            "TRUNCATE catalog.\"SynchronizationRuns\", catalog.\"NameChanges\", catalog.\"EmptyTagDeletions\", catalog.\"IdentityCreations\", catalog.\"ValidationSettings\", catalog.\"Products\", catalog.\"Candidates\", catalog.\"PrimaryTags\", catalog.\"Categories\", catalog.\"Formats\" CASCADE"
         );
     }
 
@@ -117,7 +121,7 @@ public sealed class CatalogSynchronizationRunnerTests(CatalogDatabaseFixture fix
             fileIds,
             await read.ProductFiles.Select(file => file.Id).OrderBy(id => id).ToArrayAsync()
         );
-        Assert.Equal(2, contexts.Created.Count);
+        Assert.Equal(contexts.Created.Count, contexts.Created.Distinct().Count());
         Assert.NotSame(contexts.Created[0], contexts.Created[1]);
         foreach (var context in contexts.Created)
             await Assert.ThrowsAsync<ObjectDisposedException>(() => context.Products.ToListAsync());
@@ -134,6 +138,7 @@ public sealed class CatalogSynchronizationRunnerTests(CatalogDatabaseFixture fix
     )
     {
         var storage = await Storage();
+        await storage.CreateDirectoryAsync(Key("Пустой"));
         using var cancellation = new CancellationTokenSource();
         var failure = new Failure(cancel, cancellation, failOnSave);
         var contexts = new Contexts(fixture, failure);
@@ -154,10 +159,14 @@ public sealed class CatalogSynchronizationRunnerTests(CatalogDatabaseFixture fix
         Assert.Empty(await read.PrimaryTags.ToListAsync());
         Assert.Empty(await read.Categories.ToListAsync());
         Assert.Empty(await read.SkuReservations.ToListAsync());
+        Assert.NotNull((await read.IdentityCreations.SingleAsync()).AppliedAt);
+        Assert.NotNull((await read.EmptyTagDeletions.SingleAsync()).CompletedAt);
+        Assert.True((await read.EmptyTagDeletions.SingleAsync()).Deleted);
+        Assert.Null(await storage.GetMetadataAsync(Key("Пустой")));
         failure.Armed = false;
         await runner.RunAsync(Root);
         Assert.Equal(id, (await read.Products.SingleAsync()).Id);
-        Assert.Equal(2, contexts.Created.Count);
+        Assert.Equal(contexts.Created.Count, contexts.Created.Distinct().Count());
         foreach (var context in contexts.Created)
             await Assert.ThrowsAsync<ObjectDisposedException>(() => context.Products.ToListAsync());
     }
@@ -184,7 +193,7 @@ public sealed class CatalogSynchronizationRunnerTests(CatalogDatabaseFixture fix
         await Write(storage, "Другой/45к Новый/card.pdf", "новый");
         armed = true;
         await Assert.ThrowsAsync<IOException>(() => runner.RunAsync(Root));
-        Assert.Equal(2, contexts.Created.Count);
+        Assert.Equal(contexts.Created.Count, contexts.Created.Distinct().Count());
         await using var read = fixture.CreateContext();
         Assert.Single(await read.Products.ToListAsync());
         armed = false;

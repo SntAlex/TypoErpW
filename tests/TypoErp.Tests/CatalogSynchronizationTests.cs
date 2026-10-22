@@ -322,7 +322,7 @@ public sealed partial class CatalogLeaseReservationTests
             CancellationToken cancellationToken = default
         )
         {
-            if (Armed)
+            if (Armed && eventData.Context!.Database.CurrentTransaction is not null)
             {
                 if (cancel)
                 {

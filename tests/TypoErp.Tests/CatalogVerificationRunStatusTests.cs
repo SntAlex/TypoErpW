@@ -76,7 +76,7 @@ public sealed class CatalogVerificationRunStatusTests
                     html.Contains("завершён успешно")
                 );
                 if (phase == CatalogVerificationPhase.Running)
-                    Assert.Contains("После прерывания процесса", html);
+                    Assert.Contains("При перезапуске прерванный проход", html);
             }
         );
     }

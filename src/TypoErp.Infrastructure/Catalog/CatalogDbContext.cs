@@ -15,13 +15,36 @@ public sealed class CatalogDbContext(DbContextOptions<CatalogDbContext> options)
     public DbSet<ProductTagRecord> ProductTags => Set<ProductTagRecord>();
     public DbSet<ProductFileRecord> ProductFiles => Set<ProductFileRecord>();
     public DbSet<CatalogVerificationRecord> VerificationRuns => Set<CatalogVerificationRecord>();
+    public DbSet<CatalogIdentityCreationRecord> IdentityCreations =>
+        Set<CatalogIdentityCreationRecord>();
+
+    public DbSet<CatalogEmptyTagDeletionRecord> EmptyTagDeletions =>
+        Set<CatalogEmptyTagDeletionRecord>();
 
     public DbSet<CatalogValidationSettingsRecord> ValidationSettings =>
         Set<CatalogValidationSettingsRecord>();
 
+    public DbSet<CatalogNameChangeRecord> NameChanges => Set<CatalogNameChangeRecord>();
+
+    public DbSet<CatalogSynchronizationRecord> SynchronizationRuns =>
+        Set<CatalogSynchronizationRecord>();
+
     protected override void OnModelCreating(ModelBuilder model)
     {
         model.HasDefaultSchema("catalog");
+        var synchronizations = model.Entity<CatalogSynchronizationRecord>();
+        synchronizations.HasKey(x => x.Id);
+        synchronizations.HasIndex(x => x.ReconciledAt);
+        synchronizations.Property(x => x.ValidationJson).HasColumnType("jsonb");
+        var names = model.Entity<CatalogNameChangeRecord>();
+        names.HasKey(x => x.Id);
+        names.HasIndex(x => x.CompletedAt);
+        var deletions = model.Entity<CatalogEmptyTagDeletionRecord>();
+        deletions.HasKey(x => x.Id);
+        deletions.HasIndex(x => x.CompletedAt);
+        var identities = model.Entity<CatalogIdentityCreationRecord>();
+        identities.HasKey(x => x.Id);
+        identities.HasIndex(x => x.AppliedAt);
         var runs = model.Entity<CatalogVerificationRecord>();
         runs.HasKey(x => x.Id);
         runs.Property(x => x.Phase).HasConversion<string>();
