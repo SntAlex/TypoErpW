@@ -34,6 +34,144 @@ public abstract class StorageContractTests
         return entries;
     }
 
+    [Theory]
+    [InlineData("товар")]
+    [InlineData("АРТИКУЛ")]
+    [InlineData("Артику  л")]
+    [InlineData("é")]
+    public async Task RenameDirectoryPreservesTreeContentAndMetadata(string targetName)
+    {
+        var storage = CreateStorage();
+        await Put(storage, Key("Тег/Артикул/.typoerp.json"), "identity");
+        await Put(storage, Key("Тег/Артикул/Вложенный/Файл  e\u0301.bin"));
+        await storage.CreateDirectoryAsync(Key("Тег/Артикул/Пустой"));
+        var before = (await List(storage, Key("Тег"))).ToArray();
+        await storage.RenameAsync(Key("ТЕГ/АРТИКУЛ"), targetName);
+        var after = await List(storage, Key("тег"));
+        Assert.Equal(before.Length, after.Count);
+        foreach (var entry in before)
+        {
+            var expected = entry with
+            {
+                Key = Key("Тег/" + targetName + entry.Key.Path["Тег/Артикул".Length..]),
+            };
+            Assert.Contains(expected, after);
+            Assert.Equal(expected, await storage.GetMetadataAsync(expected.Key));
+        }
+        Assert.Equal("identity", await Read(storage, Key("Тег/" + targetName + "/.typoerp.json")));
+        Assert.Equal(
+            "данные",
+            await Read(storage, Key("Тег/" + targetName + "/Вложенный/Файл é.bin"))
+        );
+        Assert.Equal("Тег", (await storage.GetMetadataAsync(Key("тег")))!.Key.Path);
+    }
+
+    [Theory]
+    [InlineData("Файл  e\u0301.txt", "файл é.txt")]
+    [InlineData("старый.bin", "новый.bin")]
+    [InlineData("старый.bin", "старый.bin")]
+    public async Task RenameFilePreservesContentAndMetadata(string original, string target)
+    {
+        var storage = CreateStorage();
+        await Put(storage, Key("Тег/" + original));
+        var before = (await storage.GetMetadataAsync(Key("Тег/" + original)))!;
+        await storage.RenameAsync(Key("ТЕГ/" + original), target);
+        Assert.Equal(
+            before with
+            {
+                Key = Key("Тег/" + target),
+            },
+            await storage.GetMetadataAsync(Key("тег/" + target))
+        );
+        Assert.Equal("данные", await Read(storage, Key("тег/" + target)));
+        Assert.Single(await List(storage, Key("Тег")));
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task RenameNeverReplacesSibling(bool sourceDirectory, bool targetDirectory)
+    {
+        var storage = CreateStorage();
+        if (sourceDirectory)
+            await Put(storage, Key("тег/исходный/файл"), "источник");
+        else
+            await Put(storage, Key("тег/исходный"), "источник");
+        if (targetDirectory)
+            await storage.CreateDirectoryAsync(Key("тег/Занятый  e\u0301"));
+        else
+            await Put(storage, Key("тег/Занятый  e\u0301"), "сосед");
+        var before = await List(storage, Key(""));
+        await Assert.ThrowsAsync<IOException>(async () =>
+            await storage.RenameAsync(Key("тег/исходный"), "ЗАНЯТЫЙ é")
+        );
+        Assert.Equal(before, await List(storage, Key("")));
+        Assert.Equal(
+            "источник",
+            await Read(storage, Key(sourceDirectory ? "тег/исходный/файл" : "тег/исходный"))
+        );
+        if (!targetDirectory)
+            Assert.Equal("сосед", await Read(storage, Key("тег/занятый é")));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("../новое")]
+    [InlineData("другой/новое")]
+    [InlineData("CON")]
+    [InlineData("новое.")]
+    [InlineData("/новое")]
+    public async Task RenameRejectsInvalidNameWithoutMutation(string name)
+    {
+        var storage = CreateStorage();
+        await Put(storage, Key("исходный"));
+        await Assert.ThrowsAsync<ArgumentException>(async () =>
+            await storage.RenameAsync(Key("исходный"), name)
+        );
+        Assert.Equal("данные", await Read(storage, Key("исходный")));
+        Assert.Single(await List(storage, Key("")));
+    }
+
+    [Fact]
+    public async Task RenameRequiresExistingNonRootSourceAndHonorsCancellation()
+    {
+        var storage = CreateStorage();
+        await Assert.ThrowsAsync<ArgumentException>(async () =>
+            await storage.RenameAsync(Key(""), "новое")
+        );
+        await Assert.ThrowsAsync<FileNotFoundException>(async () =>
+            await storage.RenameAsync(Key("нет"), "новое")
+        );
+        Assert.Empty(await List(storage, Key("")));
+        await Put(storage, Key("исходный"));
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
+            await storage.RenameAsync(Key("исходный"), "новое", cts.Token)
+        );
+        Assert.Equal("данные", await Read(storage, Key("исходный")));
+    }
+
+    [Fact]
+    public async Task RenameTagUpdatesAllDescendantsAndLeavesOtherAreasUntouched()
+    {
+        var storage = CreateStorage();
+        foreach (var area in Enum.GetValues<StorageArea>())
+            await Put(storage, Key("Тег  e\u0301/Артикул/Файл", area));
+        await Put(storage, Key("Тег другой/Файл"));
+        await storage.RenameAsync(Key("ТЕГ É"), "тег é");
+        foreach (var area in Enum.GetValues<StorageArea>())
+        {
+            var path = area == StorageArea.Catalog ? "тег é" : "Тег  e\u0301";
+            var entries = await List(storage, Key("", area));
+            Assert.Contains(entries, entry => entry.Key.Path == path + "/Артикул/Файл");
+            Assert.Equal("данные", await Read(storage, Key(path + "/Артикул/Файл", area)));
+        }
+        Assert.Equal("данные", await Read(storage, Key("Тег другой/Файл")));
+    }
+
     [Fact]
     public async Task RoundTripMetadataMissingAndReadOnlyStream()
     {

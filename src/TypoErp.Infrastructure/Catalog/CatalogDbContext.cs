@@ -15,9 +15,20 @@ public sealed class CatalogDbContext(DbContextOptions<CatalogDbContext> options)
     public DbSet<ProductTagRecord> ProductTags => Set<ProductTagRecord>();
     public DbSet<ProductFileRecord> ProductFiles => Set<ProductFileRecord>();
 
+    public DbSet<CatalogValidationSettingsRecord> ValidationSettings =>
+        Set<CatalogValidationSettingsRecord>();
+
     protected override void OnModelCreating(ModelBuilder model)
     {
         model.HasDefaultSchema("catalog");
+        var settings = model.Entity<CatalogValidationSettingsRecord>();
+        settings.HasKey(x => x.Id);
+        settings.Property(x => x.Id).ValueGeneratedNever();
+        settings.Property(x => x.ValidationJson).HasColumnType("jsonb");
+        settings.ToTable(
+            "ValidationSettings",
+            t => t.HasCheckConstraint("CK_ValidationSettings_Singleton", "\"Id\" = 1")
+        );
         var products = model.Entity<CatalogProduct>();
         products.HasKey(x => x.Id);
         products.Property(x => x.SkuKey).UseCollation("C");

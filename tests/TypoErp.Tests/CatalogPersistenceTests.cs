@@ -6,6 +6,9 @@ using TypoErp.Infrastructure.Catalog;
 
 namespace TypoErp.Tests;
 
+[CollectionDefinition("CatalogDatabase")]
+public sealed class CatalogDatabaseCollection;
+
 public sealed class CatalogDatabaseFixture : IAsyncLifetime
 {
     public CatalogDbContext CreateContext()
@@ -34,7 +37,7 @@ public sealed class CatalogDatabaseFixture : IAsyncLifetime
         command.CommandText = "SELECT to_regclass('catalog.\"Products\"') IS NULL";
         Assert.Equal(true, await command.ExecuteScalarAsync());
         await db.Database.MigrateAsync();
-        Assert.Single(await db.Database.GetAppliedMigrationsAsync());
+        Assert.Equal(2, (await db.Database.GetAppliedMigrationsAsync()).Count());
         Assert.Empty(await db.Database.GetPendingMigrationsAsync());
     }
 
@@ -42,6 +45,7 @@ public sealed class CatalogDatabaseFixture : IAsyncLifetime
 }
 
 [Trait("Category", "Integration")]
+[Collection("CatalogDatabase")]
 public sealed class CatalogPersistenceTests(CatalogDatabaseFixture fixture)
     : IClassFixture<CatalogDatabaseFixture>
 {

@@ -1,11 +1,12 @@
 using Microsoft.Extensions.Logging.Abstractions;
 using TypoErp.Application.Access;
 using TypoErp.Application.Catalog.Editing;
+using TypoErp.Application.Catalog.Synchronization;
 using TypoErp.Web.Catalog;
 
 namespace TypoErp.Tests;
 
-public sealed class CatalogLeaseClientTests
+public sealed partial class CatalogLeaseClientTests
 {
     private static readonly AccessSession Session = new(
         Guid.NewGuid(),
@@ -19,14 +20,16 @@ public sealed class CatalogLeaseClientTests
         Reservations reservations,
         Func<Task>? changed = null,
         Func<Task<AccessSession?>>? session = null,
-        TimeSpan? interval = null
+        TimeSpan? interval = null,
+        ICatalogSynchronization? synchronization = null
     ) =>
         new(
             reservations,
             session ?? (() => Task.FromResult<AccessSession?>(Session)),
             interval ?? TimeSpan.FromMilliseconds(10),
             NullLogger<CatalogLeaseClient>.Instance,
-            changed ?? (() => Task.CompletedTask)
+            changed ?? (() => Task.CompletedTask),
+            synchronization ?? new ReservationOnlySynchronization(reservations)
         );
 
     private static TaskCompletionSource Signal() =>
@@ -374,6 +377,141 @@ public sealed class CatalogLeaseClientTests
         await client.DisposeAsync();
         await client.ForceReleaseAsync(Token.Generation);
         Assert.Equal(2, service.Forced.Count);
+    }
+
+    [Theory]
+    [InlineData(CatalogOperationResult.Completed, "Ручная сверка завершена.")]
+    [InlineData(CatalogOperationResult.Denied, "Нет доступа")]
+    [InlineData(CatalogOperationResult.LeaseLost, "Аренда утрачена")]
+    [InlineData(CatalogOperationResult.SynchronizationRequired, "Сверка не завершена")]
+    public async Task ManualSynchronizationUsesFreshSessionAndOwnToken(
+        CatalogOperationResult result,
+        string message
+    )
+    {
+        var service = new Reservations();
+        var current = Session;
+        var synchronization = new ManualSynchronization
+        {
+            Run = (_, _, _) => Task.FromResult(result),
+        };
+        await using var client = Create(
+            service,
+            session: () => Task.FromResult<AccessSession?>(current),
+            interval: TimeSpan.FromHours(1),
+            synchronization: synchronization
+        );
+        await client.ReserveAsync();
+        current = Session with { SecurityStamp = "current" };
+        await client.SynchronizeAsync();
+        Assert.Equal((current, Token), Assert.Single(synchronization.Calls));
+        Assert.Contains(message, client.SynchronizationMessage);
+        Assert.Equal(result == CatalogOperationResult.LeaseLost ? null : Token, client.Token);
+    }
+
+    [Fact]
+    public async Task ManualSynchronizationWithoutTokenOrAfterDisposalDoesNotCallServer()
+    {
+        var synchronization = new ManualSynchronization();
+        var client = Create(new Reservations(), synchronization: synchronization);
+        await client.SynchronizeAsync();
+        await client.DisposeAsync();
+        await client.SynchronizeAsync();
+        Assert.Empty(synchronization.Calls);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ManualFailureReplacesPreviousSuccessAndAllowsRetry(bool cancelled)
+    {
+        var synchronization = new ManualSynchronization();
+        await using var client = Create(
+            new Reservations(),
+            interval: TimeSpan.FromHours(1),
+            synchronization: synchronization
+        );
+        await client.ReserveAsync();
+        await client.SynchronizeAsync();
+        Assert.Contains("завершена", client.SynchronizationMessage);
+        synchronization.Run = (_, _, _) =>
+            throw (cancelled ? new OperationCanceledException() : new IOException("test"));
+        await client.SynchronizeAsync();
+        Assert.Contains(cancelled ? "отменена" : "не завершена", client.SynchronizationMessage);
+        Assert.Equal(Token, client.Token);
+        synchronization.Run = (_, _, _) => Task.FromResult(CatalogOperationResult.Completed);
+        await client.SynchronizeAsync();
+        Assert.Equal("Ручная сверка завершена.", client.SynchronizationMessage);
+    }
+
+    [Fact]
+    public async Task ManualPendingReplacesSuccessAndDisposeWaitsForCleanupBeforeRelease()
+    {
+        var entered = Signal();
+        var cancelled = Signal();
+        var cleanup = Signal();
+        var service = new Reservations();
+        var synchronization = new ManualSynchronization();
+        var client = Create(
+            service,
+            interval: TimeSpan.FromHours(1),
+            synchronization: synchronization
+        );
+        await client.ReserveAsync();
+        await client.SynchronizeAsync();
+        synchronization.Run = async (_, _, ct) =>
+        {
+            entered.SetResult();
+            try
+            {
+                await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+            }
+            finally
+            {
+                cancelled.SetResult();
+                await cleanup.Task;
+            }
+            return CatalogOperationResult.Completed;
+        };
+        var run = client.SynchronizeAsync();
+        await entered.Task.WaitAsync(Deadline);
+        Assert.Equal("Выполняется ручная сверка…", client.SynchronizationMessage);
+        var dispose = client.DisposeAsync().AsTask();
+        await cancelled.Task.WaitAsync(Deadline);
+        Assert.Empty(service.Released);
+        Assert.False(dispose.IsCompleted);
+        cleanup.SetResult();
+        await Task.WhenAll(run, dispose).WaitAsync(Deadline);
+        Assert.Equal(Token, Assert.Single(service.Released));
+    }
+
+    private sealed class ManualSynchronization : ICatalogSynchronization
+    {
+        public List<(AccessSession? Session, CatalogLeaseToken Token)> Calls { get; } = [];
+        public Func<
+            AccessSession?,
+            CatalogLeaseToken,
+            CancellationToken,
+            Task<CatalogOperationResult>
+        > Run { get; set; } = (_, _, _) => Task.FromResult(CatalogOperationResult.Completed);
+
+        public Task<CatalogLeaseAcquisition> AcquireAsync(
+            AccessSession? session,
+            CancellationToken cancellationToken = default
+        ) =>
+            Task.FromResult(
+                new CatalogLeaseAcquisition(new(CatalogLeaseResultCode.Reserved, Token), true)
+            );
+
+        public Task<CatalogOperationResult> SynchronizeAsync(
+            AccessSession? session,
+            CatalogLeaseToken token,
+            CancellationToken cancellationToken = default
+        )
+        {
+            Calls.Add((session, token));
+            return Run(session, token, cancellationToken);
+        }
     }
 
     private sealed class Reservations : ICatalogLeaseReservations

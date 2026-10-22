@@ -19,6 +19,8 @@ public enum StorageFaultPoint
     AfterCreateDirectory,
     BeforeDeleteDirectory,
     AfterDeleteDirectory,
+    BeforeRename,
+    AfterRename,
 }
 
 /// <summary>
@@ -247,6 +249,72 @@ public sealed class FakeStorage : IStorage
         }
         fault?.Invoke(StorageFaultPoint.AfterDeleteDirectory, key);
         return ValueTask.FromResult(true);
+    }
+
+    public ValueTask RenameAsync(
+        StorageKey source,
+        string newName,
+        CancellationToken cancellationToken = default
+    )
+    {
+        source.RequireEntry();
+        var component = new StorageKey(source.Area, newName);
+        component.RequireEntry();
+        if (newName.Contains('/'))
+            throw new ArgumentException(
+                "Новое имя должно быть одним компонентом.",
+                nameof(newName)
+            );
+        cancellationToken.ThrowIfCancellationRequested();
+        fault?.Invoke(StorageFaultPoint.BeforeRename, source);
+        lock (gate)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var original =
+                files.GetValueOrDefault(Id(source))?.Entry
+                ?? directories.GetValueOrDefault(Id(source))
+                ?? throw new FileNotFoundException("Объект хранилища не найден.");
+            var path = original.Key.Path;
+            var target = new StorageKey(source.Area, path[..(path.LastIndexOf('/') + 1)] + newName);
+            if (Id(source) != Id(target))
+                CheckCollision(target);
+
+            bool IsSource(StorageKey key) =>
+                key.Area == source.Area
+                && (
+                    key.NormalizedPath == source.NormalizedPath
+                    || key.NormalizedPath.StartsWith(
+                        source.NormalizedPath + "/",
+                        StringComparison.Ordinal
+                    )
+                );
+            StorageEntry Rename(StorageEntry entry) =>
+                entry with
+                {
+                    Key = new StorageKey(source.Area, target.Path + entry.Key.Path[path.Length..]),
+                };
+
+            // Prepare every descendant key before mutating; content arrays are retained.
+            var movedFiles = files
+                .Values.Where(file => IsSource(file.Entry.Key))
+                .Select(file => (Original: file, Target: file with { Entry = Rename(file.Entry) }))
+                .ToArray();
+            var movedDirectories = directories
+                .Values.Where(entry => IsSource(entry.Key))
+                .Select(entry => (Original: entry, Target: Rename(entry)))
+                .ToArray();
+            cancellationToken.ThrowIfCancellationRequested();
+            foreach (var item in movedFiles)
+                files.Remove(Id(item.Original.Entry.Key));
+            foreach (var item in movedDirectories)
+                directories.Remove(Id(item.Original.Key));
+            foreach (var item in movedFiles)
+                files.Add(Id(item.Target.Entry.Key), item.Target);
+            foreach (var item in movedDirectories)
+                directories.Add(Id(item.Target.Key), item.Target);
+        }
+        fault?.Invoke(StorageFaultPoint.AfterRename, source);
+        return ValueTask.CompletedTask;
     }
 
     // Вызывается под gate: исходные имена родителей разрешаются при публикации записи.

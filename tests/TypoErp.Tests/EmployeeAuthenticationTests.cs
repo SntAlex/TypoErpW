@@ -732,7 +732,7 @@ public sealed class EmployeeAuthenticationTests(AccessDatabaseFixture fixture)
         var html = WebUtility.HtmlDecode(await client.GetStringAsync("/catalog/lease"));
         Assert.Contains("Зарезервировать аренду", html);
         Assert.Contains("Освободить аренду", html);
-        Assert.Contains("не разрешает редактирование", html);
+        Assert.Contains("автоматически выполняется сверка каталога", html);
         Assert.Contains("href=\"/catalog/lease\"", html);
         Assert.Equal(
             before,

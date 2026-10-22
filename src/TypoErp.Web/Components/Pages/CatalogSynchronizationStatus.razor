@@ -1,0 +1,73 @@
+@implements IAsyncDisposable
+@using TypoErp.Application.Catalog.Synchronization
+@using TypoErp.Web.Access
+@inject ICatalogSynchronizationState SynchronizationState
+@inject AuthenticationStateProvider AuthenticationState
+@inject ILogger<CatalogSynchronizationStatus> Logger
+
+<section aria-label="Состояние сверки каталога">
+    <p role="status">@Message</p>
+    @if (_state is { LastSucceededAt: { } time })
+    {
+        <p>Последняя успешная сверка в текущем процессе (UTC): @time.UtcDateTime.ToString("dd.MM.yyyy HH:mm:ss").</p>
+    }
+    <p>Результат последнего прохода не подтверждает отсутствие внешних изменений и не заменяет аренду редактирования.</p>
+</section>
+
+@code {
+    private readonly CancellationTokenSource _stop = new();
+    private Task _polling = Task.CompletedTask;
+    private CatalogSynchronizationState? _state;
+    private string Message => _state?.Phase switch
+    {
+        CatalogSynchronizationPhase.Unknown => "В текущем процессе сверка ещё не выполнялась.",
+        CatalogSynchronizationPhase.Running => "Выполняется сверка. Предыдущий результат не подтверждает актуальность данных.",
+        CatalogSynchronizationPhase.Completed => "Последний проход сверки завершён успешно.",
+        CatalogSynchronizationPhase.Failed => "Последний проход сверки не завершён. Требуется повторная сверка.",
+        _ => "Состояние сверки недоступно.",
+    };
+
+    protected override async Task OnInitializedAsync()
+    {
+        await RefreshAsync();
+        _polling = PollAsync();
+    }
+
+    private async Task RefreshAsync()
+    {
+        try
+        {
+            var session = SessionPrincipal.GetAccessSession((await AuthenticationState.GetAuthenticationStateAsync()).User);
+            _state = await SynchronizationState.GetStateAsync(session, _stop.Token);
+        }
+        catch (OperationCanceledException) when (_stop.IsCancellationRequested) { }
+        catch (Exception exception)
+        {
+            _state = null;
+            Logger.LogError(exception, "Не удалось прочитать состояние сверки каталога");
+        }
+    }
+
+    private async Task PollAsync()
+    {
+        try
+        {
+            using var timer = new PeriodicTimer(TimeSpan.FromSeconds(2));
+            while (await timer.WaitForNextTickAsync(_stop.Token))
+                await InvokeAsync(async () =>
+                {
+                    await RefreshAsync();
+                    if (!_stop.IsCancellationRequested)
+                        StateHasChanged();
+                });
+        }
+        catch (OperationCanceledException) when (_stop.IsCancellationRequested) { }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await _stop.CancelAsync();
+        await _polling;
+        _stop.Dispose();
+    }
+}

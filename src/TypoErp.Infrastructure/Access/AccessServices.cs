@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using TypoErp.Application.Access;
 using TypoErp.Application.Catalog.Editing;
+using TypoErp.Application.Catalog.Synchronization;
 
 namespace TypoErp.Infrastructure.Access;
 
@@ -48,6 +49,9 @@ public static class AccessServices
             provider.GetRequiredService<CatalogOperationCoordinator>()
         );
         services.AddSingleton<ICatalogOperations>(provider =>
+            provider.GetRequiredService<CatalogOperationCoordinator>()
+        );
+        services.AddSingleton<ICatalogSynchronizationState>(provider =>
             provider.GetRequiredService<CatalogOperationCoordinator>()
         );
         return services;

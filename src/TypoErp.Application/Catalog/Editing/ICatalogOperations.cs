@@ -11,13 +11,22 @@ public enum CatalogOperationResult
 }
 
 // Server-owned callbacks must await all I/O, including cleanup, before returning.
-// Synchronization is supplied by T008; no successful placeholder is registered.
+// Automatic synchronization uses lease rights; a manual run also requires Synchronize.
 public interface ICatalogOperations
 {
     Task<CatalogOperationResult> SynchronizeAsync(
         AccessSession? session,
         CatalogLeaseToken token,
         Func<CancellationToken, Task> synchronize,
+        CancellationToken cancellationToken = default,
+        bool isManual = false
+    );
+
+    // Server-owned settings callback includes full synchronization under the same gate.
+    Task<CatalogOperationResult> UpdateSettingsAsync(
+        AccessSession? session,
+        CatalogLeaseToken token,
+        Func<CancellationToken, Task> saveAndSynchronize,
         CancellationToken cancellationToken = default
     );
 

@@ -129,6 +129,11 @@ builder
 builder.Services.AddMudServices();
 builder.Services.AddHealthChecks();
 builder.Services.AddSingleton<IStorage>(_ => new FakeStorage());
+builder.Services.AddCatalogSynchronization(services =>
+{
+    var storage = services.GetRequiredService<IOptions<StorageOptions>>().Value;
+    return Path.Combine(storage.Root, storage.CatalogDirectory);
+});
 
 var app = builder.Build();
 app.UseExceptionHandler("/Error", createScopeForErrors: true);

@@ -98,6 +98,23 @@ namespace TypoErp.Infrastructure.Catalog.Migrations
                     b.ToTable("Products", "catalog");
                 });
 
+            modelBuilder.Entity("TypoErp.Infrastructure.Catalog.CatalogValidationSettingsRecord", b =>
+                {
+                    b.Property<int>("Id")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("ValidationJson")
+                        .IsRequired()
+                        .HasColumnType("jsonb");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("ValidationSettings", "catalog", t =>
+                        {
+                            t.HasCheckConstraint("CK_ValidationSettings_Singleton", "\"Id\" = 1");
+                        });
+                });
+
             modelBuilder.Entity("TypoErp.Infrastructure.Catalog.CategoryRecord", b =>
                 {
                     b.Property<Guid>("Id")

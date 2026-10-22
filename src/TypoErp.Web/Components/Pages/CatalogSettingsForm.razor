@@ -1,0 +1,66 @@
+@using TypoErp.Application.Catalog.Synchronization
+@using TypoErp.Web.Access
+@using TypoErp.Web.Catalog
+@inject ICatalogSynchronizationSettings SettingsService
+@inject AuthenticationStateProvider AuthenticationState
+@inject ILogger<CatalogSettingsForm> Logger
+
+<h2>Настройки сверки</h2>
+@if (_message is not null)
+{
+    <p role="status">@_message</p>
+}
+<button type="button" @onclick="LoadAsync">Загрузить сохранённые настройки</button>
+@if (_model is not null)
+{
+    <EditForm Model="_model" OnValidSubmit="SaveAsync" FormName="catalog-settings">
+        <DataAnnotationsValidator />
+        <ValidationSummary />
+        <p><label>Лимит символов компонента <InputNumber @bind-Value="_model.MaxComponentCharacters" ParsingErrorMessage="Введите целое число для лимита символов компонента." /></label></p>
+        <p><label>Лимит байтов UTF-8 компонента <InputNumber @bind-Value="_model.MaxComponentUtf8Bytes" ParsingErrorMessage="Введите целое число для лимита байтов компонента." /></label></p>
+        <p><label>Лимит символов полного пути <InputNumber @bind-Value="_model.MaxPathCharacters" ParsingErrorMessage="Введите целое число для лимита символов пути." /></label></p>
+        <p><label>Лимит байтов UTF-8 полного пути <InputNumber @bind-Value="_model.MaxPathUtf8Bytes" ParsingErrorMessage="Введите целое число для лимита байтов пути." /></label></p>
+        <p>В списках укажите одно значение на строку. Расширения указываются без точки. Пустой список допускается.</p>
+        <p><label>Расширения изображений <InputTextArea @bind-Value="_model.ImageExtensions" /></label></p>
+        <p><label>Расширения видеобложек <InputTextArea @bind-Value="_model.VideoExtensions" /></label></p>
+        <p><label>Игнорируемые имена файлов <InputTextArea @bind-Value="_model.IgnoredFileNames" /></label></p>
+        <p><label><InputCheckbox @bind-Value="_model.IgnoreAppleDouble" /> Игнорировать файлы AppleDouble (._*)</label></p>
+        <p><label><InputCheckbox @bind-Value="_model.AutoNormalizeNames" /> Автоматически нормализовать имена файлов и каталогов при сверке</label></p>
+        <p>Сохранение запускает сверку. При включённой автонормализации безопасные имена файлов и каталогов будут изменены.</p>
+        <button type="submit" disabled="@(!CanSave)">Сохранить настройки и выполнить сверку</button>
+        @if (!CanSave)
+        {
+            <p>Для сохранения получите аренду и завершите сверку. Требуется право изменения.</p>
+        }
+    </EditForm>
+}
+
+@code {
+    [Parameter] public bool CanSave { get; set; }
+    [Parameter] public EventCallback<CatalogSynchronizationSettings> Save { get; set; }
+    private CatalogSettingsModel? _model;
+    private string? _message;
+    protected override Task OnInitializedAsync() => LoadAsync();
+    private async Task LoadAsync()
+    {
+        _model = null;
+        try
+        {
+            var session = SessionPrincipal.GetAccessSession((await AuthenticationState.GetAuthenticationStateAsync()).User);
+            var settings = await SettingsService.ReadAsync(session);
+            if (settings is null)
+            {
+                _message = "Нет доступа к просмотру настроек.";
+                return;
+            }
+            _model = CatalogSettingsModel.FromSettings(settings);
+            _message = null;
+        }
+        catch (Exception exception)
+        {
+            Logger.LogError(exception, "Не удалось загрузить настройки сверки");
+            _message = "Не удалось загрузить настройки сверки.";
+        }
+    }
+    private Task SaveAsync() => Save.InvokeAsync(_model!.ToSettings());
+}

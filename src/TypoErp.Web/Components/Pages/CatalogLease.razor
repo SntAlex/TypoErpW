@@ -3,22 +3,29 @@
 @implements IAsyncDisposable
 @using Microsoft.Extensions.Options
 @using TypoErp.Application.Catalog.Editing
+@using TypoErp.Application.Catalog.Synchronization
 @using TypoErp.Infrastructure.Access
 @using TypoErp.Web.Access
 @using TypoErp.Web.Catalog
 @inject ICatalogLeaseReservations Reservations
+@inject ICatalogSynchronizationSettings SettingsService
+@inject ICatalogSynchronization Synchronization
 @inject AuthenticationStateProvider AuthenticationState
 @inject IOptions<CatalogLeaseOptions> LeaseOptions
 @inject ILogger<CatalogLeaseClient> Logger
 
 <PageTitle>Аренда каталога — TypoErp</PageTitle>
 <MudText Typo="Typo.h4" GutterBottom="true">Аренда каталога</MudText>
-<p>Резервирование ещё не разрешает редактирование. Для него необходима успешная синхронизация каталога.</p>
+<p>При получении аренды автоматически выполняется сверка каталога. Редактирование доступно после её успешного завершения.</p>
 <p>Продление выполняется автоматически, пока открыта эта страница. При уходе аренда освобождается.
     После потери соединения аренда может сохраняться до завершения сессии страницы или окончания срока.</p>
 @if (_client?.Message is { } message)
 {
     <p role="status">@message</p>
+}
+@if (_client?.SynchronizationMessage is { } synchronizationMessage)
+{
+    <p role="status">@synchronizationMessage</p>
 }
 @if (_client?.State is { EmployeeId: not null } state)
 {
@@ -29,14 +36,17 @@
         <dt>Срок аренды (UTC)</dt><dd>@FormatTime(state.ExpiresAt)</dd>
     </dl>
 }
+<CatalogSynchronizationStatus />
 <fieldset disabled="@_busy">
     <button type="button" @onclick="RefreshAsync">Обновить состояние аренды</button>
     <button type="button" disabled="@(_client?.Token is not null)" @onclick="ReserveAsync">Зарезервировать аренду</button>
+    <button type="button" disabled="@(_client?.Token is null)" @onclick="SynchronizeAsync">Выполнить ручную сверку</button>
     <button type="button" disabled="@(_client?.Token is null)" @onclick="ReleaseAsync">Освободить аренду</button>
     @if (_client?.State is { EmployeeId: not null } reservedState)
     {
         <button type="button" @onclick="() => ForceReleaseAsync(reservedState.Generation)">Принудительно освободить резервирование (только администратор)</button>
     }
+    <CatalogSettingsForm CanSave="@(_client?.Token is not null)" Save="SaveSettingsAsync" />
 </fieldset>
 
 @code {
@@ -49,13 +59,17 @@
         _client = new(Reservations,
             async () => SessionPrincipal.GetAccessSession((await AuthenticationState.GetAuthenticationStateAsync()).User),
             TimeSpan.FromSeconds(LeaseOptions.Value.HeartbeatIntervalSeconds), Logger,
-            () => _disposed ? Task.CompletedTask : InvokeAsync(StateHasChanged));
+            () => _disposed ? Task.CompletedTask : InvokeAsync(StateHasChanged), Synchronization);
         await RunAsync(() => _client.RefreshAsync());
     }
 
     private async Task RefreshAsync() => await RunAsync(() => _client!.RefreshAsync());
 
     private async Task ReserveAsync() => await RunAsync(() => _client!.ReserveAsync());
+    private async Task SynchronizeAsync() => await RunAsync(() => _client!.SynchronizeAsync());
+    private Task SaveSettingsAsync(CatalogSynchronizationSettings settings) =>
+        RunAsync(() => _client!.UpdateSettingsAsync(SettingsService, settings));
+
     private async Task ReleaseAsync() => await RunAsync(() => _client!.ReleaseAsync());
 
     private async Task ForceReleaseAsync(long generation) => await RunAsync(() => _client!.ForceReleaseAsync(generation));

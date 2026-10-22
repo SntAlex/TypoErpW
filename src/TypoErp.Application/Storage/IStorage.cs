@@ -52,6 +52,20 @@ public interface IStorage
     /// <summary>Идемпотентно создать каталог и его родителей без замены файла.</summary>
     ValueTask CreateDirectoryAsync(StorageKey key, CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Переименовать файл или каталог в том же родителе. newName — один переносимый
+    /// компонент. Источник разрешается по нормализованному ключу; исходные имена
+    /// родителей и суффиксы потомков сохраняются. Смена регистра/NFC/пробелов
+    /// собственного имени разрешена, замена другого объекта запрещена.
+    /// Отсутствующий источник — FileNotFoundException. Атомарность группы файлов
+    /// не обещается; ошибка/отмена требуют сверки перед повтором.
+    /// </summary>
+    ValueTask RenameAsync(
+        StorageKey source,
+        string newName,
+        CancellationToken cancellationToken = default
+    );
+
     /// <summary>Удалить только пустой каталог; false при наличии любых записей, отсутствие — true.</summary>
     ValueTask<bool> DeleteDirectoryIfEmptyAsync(
         StorageKey key,

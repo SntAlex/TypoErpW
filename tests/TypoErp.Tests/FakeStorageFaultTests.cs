@@ -14,6 +14,97 @@ public sealed class FakeStorageFaultTests
     }
 
     [Theory]
+    [InlineData(StorageFaultPoint.BeforeRename, false)]
+    [InlineData(StorageFaultPoint.AfterRename, true)]
+    public async Task RenameFailureRequiresInspectingActualTree(
+        StorageFaultPoint point,
+        bool applied
+    )
+    {
+        var storage = new FakeStorage(
+            fault: (current, _) =>
+            {
+                if (current == point)
+                    throw new IOException("Сбой переименования.");
+            }
+        );
+        await Write(storage, "Тег/Товар/.typoerp.json");
+        await storage.CreateDirectoryAsync(Key("Тег/Товар/Пустой"));
+        await Assert.ThrowsAsync<IOException>(async () =>
+            await storage.RenameAsync(Key("тег/товар"), "новый")
+        );
+        var actual = applied ? "Тег/новый" : "Тег/Товар";
+        Assert.NotNull(await storage.GetMetadataAsync(Key(actual + "/.typoerp.json")));
+        Assert.NotNull(await storage.GetMetadataAsync(Key(actual + "/Пустой")));
+        Assert.Null(await storage.GetMetadataAsync(Key(applied ? "Тег/Товар" : "Тег/новый")));
+    }
+
+    [Fact]
+    public async Task CancellationAtRenameBoundaryDoesNotPublishChange()
+    {
+        using var cts = new CancellationTokenSource();
+        var storage = new FakeStorage(
+            fault: (point, _) =>
+            {
+                if (point == StorageFaultPoint.BeforeRename)
+                    cts.Cancel();
+            }
+        );
+        await Write(storage, "тег/товар/файл");
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
+            await storage.RenameAsync(Key("тег/товар"), "новый", cts.Token)
+        );
+        Assert.NotNull(await storage.GetMetadataAsync(Key("тег/товар/файл")));
+        Assert.Null(await storage.GetMetadataAsync(Key("тег/новый")));
+    }
+
+    [Fact]
+    public async Task ConcurrentRenamesCannotOverwriteWinner()
+    {
+        var storage = new FakeStorage();
+        for (var index = 0; index < 10; index++)
+            await Write(storage, "source" + index);
+        var outcomes = await Task.WhenAll(
+            Enumerable
+                .Range(0, 10)
+                .Select(index =>
+                    Task.Run(async () =>
+                    {
+                        try
+                        {
+                            await storage.RenameAsync(Key("source" + index), "TARGET");
+                            return true;
+                        }
+                        catch (IOException)
+                        {
+                            return false;
+                        }
+                    })
+                )
+        );
+        Assert.Single(outcomes, success => success);
+        var entries = new List<StorageEntry>();
+        await foreach (var entry in storage.EnumerateAsync(Key("")))
+            entries.Add(entry);
+        Assert.Equal(10, entries.Count);
+        Assert.Single(entries, entry => entry.Key.Path == "TARGET");
+    }
+
+    [Fact]
+    public async Task RenameDoesNotCopyContentOrConsumeAdditionalCapacity()
+    {
+        var storage = new FakeStorage(maxFileBytes: 4, maxTotalBytes: 4);
+        await Write(storage);
+        await using var openedBeforeRename = await storage.OpenReadAsync(Key());
+        await storage.RenameAsync(Key(), "новый");
+        Assert.Equal(4, openedBeforeRename.Length);
+        Assert.Equal(0, openedBeforeRename.ReadByte());
+        await Assert.ThrowsAsync<IOException>(() => Write(storage, "other"));
+        await storage.DeleteAsync(Key("новый"));
+        await Write(storage, "other");
+    }
+
+    [Theory]
     [InlineData(StorageFaultPoint.BeforeCreate, false)]
     [InlineData(StorageFaultPoint.WriteChunk, false)]
     [InlineData(StorageFaultPoint.AfterCreate, true)]

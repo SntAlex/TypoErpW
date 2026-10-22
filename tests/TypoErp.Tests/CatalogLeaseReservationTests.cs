@@ -261,7 +261,10 @@ public sealed partial class CatalogLeaseReservationTests(AccessDatabaseFixture f
             {
                 updates.Release();
                 return Task.CompletedTask;
-            }
+            },
+            new ReservationOnlySynchronization(
+                services.GetRequiredService<ICatalogLeaseReservations>()
+            )
         );
         await client.ReserveAsync();
         Assert.NotNull(client.Token);

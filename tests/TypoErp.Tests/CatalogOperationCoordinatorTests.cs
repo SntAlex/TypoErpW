@@ -45,7 +45,8 @@ public sealed partial class CatalogLeaseReservationTests
             () => Task.FromResult<AccessSession?>(admin),
             TimeSpan.FromHours(1),
             NullLogger<CatalogLeaseClient>.Instance,
-            () => Task.CompletedTask
+            () => Task.CompletedTask,
+            new ReservationOnlySynchronization(leases)
         );
         Task? force = null;
         try
@@ -116,7 +117,8 @@ public sealed partial class CatalogLeaseReservationTests
             () => Task.FromResult(reader),
             TimeSpan.FromHours(1),
             NullLogger<CatalogLeaseClient>.Instance,
-            () => Task.CompletedTask
+            () => Task.CompletedTask,
+            new ReservationOnlySynchronization(leases)
         );
         await client.RefreshAsync();
         Assert.Null(client.State);
@@ -182,7 +184,8 @@ public sealed partial class CatalogLeaseReservationTests
             () => Task.FromResult<AccessSession?>(admin),
             TimeSpan.FromHours(1),
             NullLogger<CatalogLeaseClient>.Instance,
-            () => Task.CompletedTask
+            () => Task.CompletedTask,
+            new ReservationOnlySynchronization(leases)
         );
         await client.RefreshAsync();
         var displayed = client.State!.Generation;

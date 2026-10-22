@@ -1,5 +1,6 @@
 using TypoErp.Application.Access;
 using TypoErp.Application.Catalog.Editing;
+using TypoErp.Application.Catalog.Synchronization;
 
 namespace TypoErp.Web.Catalog;
 
@@ -9,7 +10,8 @@ public sealed class CatalogLeaseClient(
     Func<Task<AccessSession?>> session,
     TimeSpan heartbeatInterval,
     ILogger<CatalogLeaseClient> logger,
-    Func<Task> changed
+    Func<Task> changed,
+    ICatalogSynchronization synchronization
 ) : IAsyncDisposable
 {
     private readonly SemaphoreSlim _gate = new(1, 1);
@@ -21,6 +23,7 @@ public sealed class CatalogLeaseClient(
     public CatalogLeaseToken? Token { get; private set; }
     public CatalogLeaseState? State { get; private set; }
     public string? Message { get; private set; }
+    public string? SynchronizationMessage { get; private set; }
 
     public async Task RefreshAsync()
     {
@@ -53,7 +56,12 @@ public sealed class CatalogLeaseClient(
         {
             if (_disposed || Token is not null)
                 return;
-            var result = await reservations.ReserveAsync(await session(), _lifetime.Token);
+            SynchronizationMessage = "Получение аренды и автоматическая сверка…";
+            var acquisition = await synchronization.AcquireAsync(await session(), _lifetime.Token);
+            var result = acquisition.Reservation;
+            SynchronizationMessage = acquisition.IsSynchronized
+                ? "Автоматическая сверка завершена."
+                : acquisition.Error;
             State = result.State;
             Message = result.Message;
             if (result.Code == CatalogLeaseResultCode.Reserved)
@@ -75,6 +83,88 @@ public sealed class CatalogLeaseClient(
         }
     }
 
+    public Task SynchronizeAsync() =>
+        RunSynchronizationAsync(
+            (currentSession, token, ct) =>
+                synchronization.SynchronizeAsync(currentSession, token, ct),
+            false
+        );
+
+    public Task UpdateSettingsAsync(
+        ICatalogSynchronizationSettings settingsService,
+        CatalogSynchronizationSettings settings
+    ) =>
+        RunSynchronizationAsync(
+            (currentSession, token, ct) =>
+                settingsService.SaveAsync(currentSession, token, settings, ct),
+            true
+        );
+
+    private async Task RunSynchronizationAsync(
+        Func<
+            AccessSession?,
+            CatalogLeaseToken,
+            CancellationToken,
+            Task<CatalogOperationResult>
+        > run,
+        bool savingSettings
+    )
+    {
+        await _gate.WaitAsync();
+        try
+        {
+            if (_disposed || Token is null)
+                return;
+            SynchronizationMessage = savingSettings
+                ? "Сохранение настроек и сверка…"
+                : "Выполняется ручная сверка…";
+            var result = await run(await session(), Token, _lifetime.Token);
+            SynchronizationMessage = savingSettings
+                ? result switch
+                {
+                    CatalogOperationResult.Completed => "Настройки сохранены. Сверка завершена.",
+                    CatalogOperationResult.Denied => "Нет доступа к изменению настроек.",
+                    CatalogOperationResult.LeaseLost => "Аренда утрачена. Получите её заново.",
+                    _ => "Перед изменением настроек выполните успешную сверку каталога.",
+                }
+                : result switch
+                {
+                    CatalogOperationResult.Completed => "Ручная сверка завершена.",
+                    CatalogOperationResult.Denied => "Нет доступа к ручной сверке.",
+                    CatalogOperationResult.LeaseLost => "Аренда утрачена. Получите её заново.",
+                    _ => "Сверка не завершена. Редактирование недоступно.",
+                };
+            if (result == CatalogOperationResult.LeaseLost)
+            {
+                _heartbeatStop?.Cancel();
+                Token = null;
+                State = null;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            SynchronizationMessage = savingSettings
+                ? "Сохранение настроек и сверка отменены. Обновите настройки перед повтором."
+                : "Ручная сверка отменена. Редактирование недоступно.";
+        }
+        catch (ArgumentException) when (savingSettings)
+        {
+            SynchronizationMessage =
+                "Некорректные настройки: проверьте положительные лимиты и списки имён.";
+        }
+        catch (Exception exception)
+        {
+            logger.LogError(exception, "Ошибка сохранения настроек или ручной сверки каталога");
+            SynchronizationMessage = savingSettings
+                ? "Сохранение настроек и сверка не завершены. Обновите настройки и повторите сверку."
+                : "Ручная сверка не завершена. Редактирование недоступно. Повторите сверку.";
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
     public async Task ReleaseAsync()
     {
         await _gate.WaitAsync();
@@ -87,6 +177,7 @@ public sealed class CatalogLeaseClient(
             State = result.State;
             Message = result.Message;
             Token = null;
+            SynchronizationMessage = null;
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
         catch (Exception exception)
@@ -122,6 +213,7 @@ public sealed class CatalogLeaseClient(
             {
                 _heartbeatStop?.Cancel();
                 Token = null;
+                SynchronizationMessage = null;
             }
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
@@ -161,7 +253,12 @@ public sealed class CatalogLeaseClient(
                     // Revoked modifying rights still allow the owner to release.
                     // Only a confirmed lost generation discards the cleanup token.
                     if (result.Code == CatalogLeaseResultCode.LeaseLost)
+                    {
                         Token = null;
+                        SynchronizationMessage = null;
+                    }
+                    else if (result.Code != CatalogLeaseResultCode.Renewed)
+                        SynchronizationMessage = null;
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                 {
@@ -191,6 +288,7 @@ public sealed class CatalogLeaseClient(
     private void ReportFailure(Exception exception)
     {
         logger.LogError(exception, "Ошибка операции резервирования аренды каталога");
+        SynchronizationMessage = null;
         Message =
             "Не удалось подтвердить состояние аренды. Продление остановлено. "
             + "Попробуйте освободить аренду или дождитесь окончания её срока.";

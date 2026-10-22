@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using TypoErp.Application.Access;
 using TypoErp.Application.Catalog.Editing;
+using TypoErp.Application.Catalog.Synchronization;
 
 namespace TypoErp.Infrastructure.Access;
 
@@ -11,11 +12,31 @@ internal sealed class CatalogOperationCoordinator(
     IEmployeeAccess access,
     IServiceScopeFactory scopeFactory,
     IOptions<CatalogLeaseOptions> options
-) : ICatalogLeaseReservations, ICatalogOperations
+) : ICatalogLeaseReservations, ICatalogOperations, ICatalogSynchronizationState
 {
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly object _activeLock = new();
     private readonly Dictionary<long, int> _forceRequests = new();
+    private CatalogSynchronizationState _synchronizationState = new(
+        CatalogSynchronizationPhase.Unknown
+    );
+
+    async Task<CatalogSynchronizationState?> ICatalogSynchronizationState.GetStateAsync(
+        AccessSession? session,
+        CancellationToken cancellationToken
+    )
+    {
+        if (
+            !await access.CheckAsync(
+                session,
+                EmployeePermission.View,
+                cancellationToken: cancellationToken
+            )
+        )
+            return null;
+        return Volatile.Read(ref _synchronizationState);
+    }
+
     private CatalogLeaseToken? _synchronized;
     private CatalogLeaseToken? _activeToken;
     private CancellationTokenSource? _activeStop;
@@ -146,8 +167,33 @@ internal sealed class CatalogOperationCoordinator(
         AccessSession? session,
         CatalogLeaseToken token,
         Func<CancellationToken, Task> synchronize,
+        CancellationToken cancellationToken = default,
+        bool isManual = false
+    ) =>
+        RunAsync(
+            session,
+            token,
+            isManual ? EmployeePermission.Synchronize : null,
+            synchronize,
+            cancellationToken,
+            true
+        );
+
+    public Task<CatalogOperationResult> UpdateSettingsAsync(
+        AccessSession? session,
+        CatalogLeaseToken token,
+        Func<CancellationToken, Task> saveAndSynchronize,
         CancellationToken cancellationToken = default
-    ) => RunAsync(session, token, null, synchronize, cancellationToken);
+    ) =>
+        RunAsync(
+            session,
+            token,
+            EmployeePermission.Edit,
+            saveAndSynchronize,
+            cancellationToken,
+            synchronization: true,
+            requireSynchronized: true
+        );
 
     public Task<CatalogOperationResult> ExecuteAsync(
         AccessSession? session,
@@ -174,10 +220,14 @@ internal sealed class CatalogOperationCoordinator(
         CatalogLeaseToken token,
         EmployeePermission? permission,
         Func<CancellationToken, Task> operation,
-        CancellationToken cancellationToken
+        CancellationToken cancellationToken,
+        bool synchronization = false,
+        bool requireSynchronized = false
     )
     {
         ArgumentNullException.ThrowIfNull(operation);
+        var started = false;
+        var succeeded = false;
         await _gate.WaitAsync(cancellationToken);
         try
         {
@@ -196,11 +246,18 @@ internal sealed class CatalogOperationCoordinator(
                 return lease.Code == CatalogLeaseResultCode.Denied
                     ? CatalogOperationResult.Denied
                     : CatalogOperationResult.LeaseLost;
-            if (permission is not null && _synchronized != token)
+            if ((!synchronization || requireSynchronized) && _synchronized != token)
                 return CatalogOperationResult.SynchronizationRequired;
             // A failed/cancelled synchronization must never preserve an earlier successful state.
-            if (permission is null)
+            if (synchronization)
+            {
                 _synchronized = null;
+                started = true;
+                Volatile.Write(
+                    ref _synchronizationState,
+                    new(CatalogSynchronizationPhase.Running, _synchronizationState.LastSucceededAt)
+                );
+            }
             using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             using var heartbeatStop = new CancellationTokenSource();
             lock (_activeLock)
@@ -237,8 +294,11 @@ internal sealed class CatalogOperationCoordinator(
                     _synchronized = null;
                     return CatalogOperationResult.Denied;
                 }
-                if (permission is null)
+                if (synchronization)
+                {
                     _synchronized = token;
+                    succeeded = true;
+                }
                 return CatalogOperationResult.Completed;
             }
             catch
@@ -256,6 +316,7 @@ internal sealed class CatalogOperationCoordinator(
                 catch
                 {
                     _synchronized = null;
+                    succeeded = false;
                     throw;
                 }
                 finally
@@ -268,8 +329,23 @@ internal sealed class CatalogOperationCoordinator(
                 }
             }
         }
+        catch
+        {
+            succeeded = false;
+            throw;
+        }
         finally
         {
+            if (started)
+                Volatile.Write(
+                    ref _synchronizationState,
+                    new(
+                        succeeded
+                            ? CatalogSynchronizationPhase.Completed
+                            : CatalogSynchronizationPhase.Failed,
+                        succeeded ? DateTimeOffset.UtcNow : _synchronizationState.LastSucceededAt
+                    )
+                );
             _gate.Release();
         }
     }
